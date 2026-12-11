@@ -5,6 +5,8 @@ import MobileCanvas from "@/components/MobileCanvas";
 import TabletCanvas from "@/components/TabletCanvas";
 import FooterReveal from "@/components/FooterReveal";
 import SiteLoader from "@/components/SiteLoader";
+import CanopyLight from "@/components/CanopyLight";
+import GrainOverlay from "@/components/GrainOverlay";
 import { EntranceScope } from "@/components/Entrance";
 import type { HomeVariant } from "@/components/homeVariants";
 
@@ -19,6 +21,15 @@ export default function HomePage({ variant }: { variant: HomeVariant }) {
     <EntranceScope profile="blur">
       {/* Quick loading screen; lifts like a curtain, then the entrances play */}
       <SiteLoader />
+      {/* Sunlight through leaves, fixed behind the whole page */}
+      {variant.canopy && (
+        <CanopyLight
+          className="canopy-light-fixed"
+          style={{ position: "fixed", inset: 0, width: "100%", height: "100lvh", zIndex: -1 }}
+        />
+      )}
+      {/* …and its film grain over the whole page, content included */}
+      {variant.canopy && <GrainOverlay />}
       <Navbar />
       {/* The page blurs out softly under the header */}
       <GradualBlur />

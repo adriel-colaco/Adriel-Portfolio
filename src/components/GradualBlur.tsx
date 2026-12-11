@@ -29,7 +29,7 @@ const layer = (i: number) => {
 
 export default function GradualBlur() {
   return (
-    <div aria-hidden className="gradual-blur pointer-events-none fixed inset-x-0 top-0 z-40 h-[72px] landscape-tablet:h-[96px]">
+    <div aria-hidden className="gradual-blur pointer-events-none fixed inset-x-0 top-0 z-40 h-[128px] landscape-tablet:h-[176px]">
       {Array.from({ length: LAYERS }, (_, i) => (
         <div key={i} className="absolute inset-0" style={layer(i)} />
       ))}

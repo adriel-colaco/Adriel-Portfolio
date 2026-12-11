@@ -68,6 +68,28 @@ function barMotion(open: boolean): CSSProperties {
   };
 }
 
+// The menu button's two bars, morphing into the close X (Figma 37:29) and
+// back: opening, they slide together to the centre, then turn ±45°; closing
+// plays it backwards. `short` is the hover pair (33→25 top, 33→12 bottom).
+function bars(open: boolean, short: boolean) {
+  const top = open
+    ? "w-[23px] translate-y-[4px] rotate-45"
+    : short
+      ? "w-[25px]"
+      : "w-[26px] landscape-tablet:w-[33px]";
+  const bottom = open
+    ? "w-[23px] -translate-y-[4px] -rotate-45"
+    : short
+      ? "w-[12px]"
+      : "w-[26px] landscape-tablet:w-[33px]";
+  return (
+    <span className="flex h-4 w-[34px] flex-col items-center justify-center gap-[6px] landscape-tablet:h-5 landscape-tablet:w-[43px]">
+      <span className={`h-[2px] rounded-full bg-white ${top}`} style={barMotion(open)} />
+      <span className={`h-[2px] rounded-full bg-white ${bottom}`} style={barMotion(open)} />
+    </span>
+  );
+}
+
 // The open menu's entrance on the "blur" profile (the home): one cascade in reading
 // order — the links, the hairline, the two contacts, the socials — each piece
 // a fixed step after the previous one, all in the same Blur Text move.
@@ -305,29 +327,16 @@ export default function Navbar({ entranceDelay }: { entranceDelay?: number } = {
                   {/* The hover: a soft black glow rising from the bottom, like the
                       hero CTA's blue one (globals.css). */}
                   <span aria-hidden className="nav-button-glow" />
-                  <span
-                    ref={iconRef}
-                    className="relative flex items-center justify-center will-change-transform"
-                  >
-                    {/* Two bars that morph into the close X (Figma 37:29) and
-                        back: opening, they slide together to the centre, then
-                        turn ±45°; closing plays it backwards — they turn back
-                        straight, then part. While closed, their widths ease
-                        down on hover (33→25 top, 33→12 bottom). */}
-                    <span className="flex h-4 w-[34px] flex-col items-center justify-center gap-[6px] landscape-tablet:h-5 landscape-tablet:w-[43px]">
-                      <span
-                        className={`nav-bar-top h-[2px] rounded-full bg-white ${
-                          open ? "w-[23px] translate-y-[4px] rotate-45" : "w-[26px] group-hover:w-[25px] landscape-tablet:w-[33px]"
-                        }`}
-                        style={barMotion(open)}
-                      />
-                      <span
-                        className={`nav-bar-bottom h-[2px] rounded-full bg-white ${
-                          open ? "w-[23px] -translate-y-[4px] -rotate-45" : "w-[26px] group-hover:w-[12px] landscape-tablet:w-[33px]"
-                        }`}
-                        style={barMotion(open)}
-                      />
-                    </span>
+                  {/* The icon swaps like the CTAs' labels (globals.css): on
+                      hover the bars rise out of the button, fading, and a
+                      second pair — shorter, the hover look — rises into place
+                      from below; that one follows the cursor (the magnet). Both
+                      morph into the close X with the menu. */}
+                  <span className="hero-cta-dark absolute inset-0 flex items-center justify-center">
+                    {bars(open, false)}
+                  </span>
+                  <span ref={iconRef} className="hero-cta-white relative flex items-center justify-center will-change-transform">
+                    {bars(open, true)}
                   </span>
                 </button>
               </div>

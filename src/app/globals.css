@@ -61,10 +61,13 @@
   --header-bottom: 76px;
   /* The header's and the hero CTA's lift: Apple-soft — a hairline contact
      shadow and two wide, faint ambient ones, rather than one visible drop. */
+  /* Stacked layers, each wide and faint, so it reads stronger yet stays soft
+     (no one layer dark enough to show an edge). */
   --soft-shadow:
-    0 0.5px 1px rgb(0 0 0 / 0.02),
-    0 6px 20px rgb(0 0 0 / 0.02),
-    0 16px 48px rgb(0 0 0 / 0.025);
+    0 0.5px 1px rgb(0 0 0 / 0.04),
+    0 6px 20px rgb(0 0 0 / 0.045),
+    0 16px 48px rgb(0 0 0 / 0.055),
+    0 30px 90px rgb(0 0 0 / 0.04);
   --nav-zoom: 1;
 }
 
@@ -255,13 +258,6 @@ body {
     transition: none !important;
   }
 }
-/* (The menu button's bars only shorten while it's closed — open, they're the X.) */
-[data-cursor-magnet][data-magnet-active]:not([aria-expanded="true"]) .nav-bar-top {
-  width: 25px;
-}
-[data-cursor-magnet][data-magnet-active]:not([aria-expanded="true"]) .nav-bar-bottom {
-  width: 12px;
-}
 
 /* Trailing dot reads off-white over dark sections (e.g. the blue footer)
    instead of its default ink blue. */
@@ -393,7 +389,7 @@ body {
     --cta-glow 0.9s var(--ease-fade),
     opacity 0s linear 0.9s;
 }
-:is(.hero-cta, .footer-pill):is(:hover, [data-magnet-active]) .hero-cta-glow {
+:is(.hero-cta, .footer-pill, .nav-button):is(:hover, [data-magnet-active]) .hero-cta-glow {
   --cta-glow: 1;
   opacity: 1;
   transition:
@@ -402,14 +398,14 @@ body {
 }
 /* Touch screens: no hover state, so a tap can't leave the pill stuck blue. */
 @media (hover: none) {
-  :is(.hero-cta, .footer-pill) .hero-cta-glow {
+  :is(.hero-cta, .footer-pill, .nav-button) .hero-cta-glow {
     opacity: 0 !important;
   }
-  :is(.hero-cta, .footer-pill) .hero-cta-dark > * {
+  :is(.hero-cta, .footer-pill, .nav-button) .hero-cta-dark > * {
     opacity: 1 !important;
     translate: none !important;
   }
-  :is(.hero-cta, .footer-pill) .hero-cta-white > * {
+  :is(.hero-cta, .footer-pill, .nav-button) .hero-cta-white > * {
     opacity: 0 !important;
   }
 }
@@ -450,7 +446,7 @@ body {
   --fade-lag: 0.1s;
 }
 /* Hover: dark out first, white in once the glow has covered the label. */
-:is(.hero-cta, .footer-pill):is(:hover, [data-magnet-active]) .hero-cta-dark > * {
+:is(.hero-cta, .footer-pill, .nav-button):is(:hover, [data-magnet-active]) .hero-cta-dark > * {
   opacity: 0;
   translate: 0 -160%;
   --swap-delay: calc(0.05s + var(--swap-stagger, 0s));
@@ -458,7 +454,7 @@ body {
   --swap-ease: cubic-bezier(0.6, 0, 0.8, 0.3);
   --fade-lag: 0.1s;
 }
-:is(.hero-cta, .footer-pill):is(:hover, [data-magnet-active]) .hero-cta-white > * {
+:is(.hero-cta, .footer-pill, .nav-button):is(:hover, [data-magnet-active]) .hero-cta-white > * {
   opacity: 1;
   translate: 0 0;
   --swap-delay: calc(0.3s + var(--swap-stagger, 0s));
@@ -1169,4 +1165,11 @@ html[data-page-cover]
 
 
 
+
+
+/* CanopyLight (the home) sits fixed behind the whole page, under
+   everything: the body lets it show through. */
+body:has(.canopy-light-fixed) {
+  background: transparent;
+}
 

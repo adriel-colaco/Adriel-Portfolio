@@ -1,7 +1,7 @@
 import HomePage from "@/components/HomePage";
-import { HOME_V1 } from "@/components/homeVariants";
+import { HOME_CANOPY } from "@/components/homeVariants";
 
-/** The home, v1: the blue glow at the top, the hero scrolling like the rest. */
+/** The home: sunlight through leaves behind the page, film grain over it. */
 export default function Home() {
-  return <HomePage variant={HOME_V1} />;
+  return <HomePage variant={HOME_CANOPY} />;
 }

@@ -134,7 +134,7 @@ function Tag({ label, wip = false }: { label: string; wip?: boolean }) {
 /** The card's link to its case page, when it has one. */
 function CardLink({ href, children }: { href?: string; children: ReactNode }) {
   return href ? (
-    <Link href={href} className="block">
+    <Link href={href} scroll={false} className="block">
       {children}
     </Link>
   ) : (

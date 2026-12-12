@@ -79,7 +79,10 @@ export default function Seals({
   return (
     <div
       className={`absolute top-0 z-10 flex ${side === "right" ? "right-0" : "left-0"}`}
-      style={{ gap: unit(8), [side === "right" ? "paddingRight" : "paddingLeft"]: unit(inset) }}
+      // Cut at the edge they hang from: the ribbons run on above their box (the
+      // length the hover drop pulls down), which must never show over what's
+      // above that edge (a case's first image, in the sheet).
+      style={{ gap: unit(8), [side === "right" ? "paddingRight" : "paddingLeft"]: unit(inset), clipPath: "inset(0 -100vw -100vh -100vw)" }}
     >
       {seals.map((seal, i) => (
         // The entrance (if any) moves this wrapper; the hover moves the ribbon

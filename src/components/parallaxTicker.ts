@@ -24,7 +24,8 @@ const wake = () => {
 };
 if (typeof window !== "undefined") {
   for (const type of ["scroll", "resize", "pointermove", "touchmove", "wheel"]) {
-    window.addEventListener(type, wake, { passive: true });
+    // Capture: so a scroll inside a scrolling box (the case modal) counts too.
+    window.addEventListener(type, wake, { passive: true, capture: true });
   }
 }
 

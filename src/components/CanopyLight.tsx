@@ -12,8 +12,8 @@ import { prefersReducedMotion } from "./parallaxTicker";
  *
  * Cost: everything in it is soft, so it's drawn at a fraction of the screen's
  * resolution (RES) and scaled up — the shader is the page's one heavy effect,
- * and its cost goes with the pixel count. It stops while the footer covers
- * the screen. Under reduced motion it's a single still frame.
+ * and its cost goes with the pixel count. The footer is see-through, so it
+ * keeps going there too. Under reduced motion it's a single still frame.
  *
  * The page's grid lines and hairlines belong on the wall, under the light: it
  * takes them over (hides them where they are, inside the page's layers) and
@@ -29,8 +29,8 @@ const LINE_TINT = "rgb(243 243 250)";
 // The look. Colours are the wall in shade (top, bottom), the light bounced
 // off it, the sun patch and its hot core.
 const LOOK = {
-  wallTop: "#babcc4",
-  wallBottom: "#cfd0d5",
+  wallTop: "#b3b5bd",
+  wallBottom: "#c8c9cf",
   bounce: "#ebe8e4",
   light: "#f8f5f0",
   hot: "#ffffff",
@@ -40,10 +40,10 @@ const LOOK = {
   sunHeight: 0.85,
   sunAngle: 0.35,
   leafAngle: 0.95,
-  leafSize: 0.62,
+  leafSize: 0.7,
   density: 0.6,
   blur: 0.8, // leaf-edge softness, 0–1
-  shadow: 0.95, // how dark the leaves' shadow is, 0–1
+  shadow: 1, // how dark the leaves' shadow is, 0–1
   sway: 0.8,
   flutter: 0.9,
   gustiness: 0.5,
@@ -233,9 +233,10 @@ export default function CanopyLight({ className, style }: { className?: string; 
       if (!layer) return;
       taken.forEach((el) => (el.style.visibility = ""));
       taken = Array.from(document.querySelectorAll<HTMLElement>(".bg-line")).filter((el) => {
-        // Not the footer's (it draws its own) nor the header's (the menu panel's
-        // hairline, hidden until it opens).
-        if (el.closest("footer, header") || !el.getClientRects().length) return false;
+        // Not the header's (the menu panel's hairline, hidden until it opens)
+        // nor a case open over the page's. The footer's are on the wall too
+        // (it's see-through), under its blue.
+        if (el.closest("header, .case-modal") || !el.getClientRects().length) return false;
         const r = el.getBoundingClientRect();
         return Math.min(r.width, r.height) <= 3; // a line, not a filled box
       });
@@ -271,7 +272,6 @@ export default function CanopyLight({ className, style }: { className?: string; 
     let raf = 0;
     let last = 0;
     let visible = true;
-    const footer = document.querySelector("footer");
     const frame = (now: number) => {
       raf = 0;
       const dt = last ? Math.min((now - last) / 1000, 0.1) : 1 / 60;
@@ -291,9 +291,9 @@ export default function CanopyLight({ className, style }: { className?: string; 
         grainClock %= 1 / 24;
         seed++;
       }
-      // Nothing to draw while the footer (opaque) covers the whole screen.
-      const cover = footer?.getBoundingClientRect();
-      if (!cover || cover.top > 0 || cover.bottom < H) draw();
+      // Nothing to draw while a case is open over the page (CaseModal): it's
+      // dimmed and blurred behind it, and a still frame does.
+      if (!("caseModal" in document.documentElement.dataset)) draw();
       if (visible) raf = requestAnimationFrame(frame);
     };
     const wake = () => {

@@ -108,7 +108,7 @@ function CardBody({ href, children }: { href?: string; children: ReactNode }) {
   const className = "flex flex-col";
   const style = { gap: u(12) };
   return href ? (
-    <Link href={href} className={className} style={style}>
+    <Link href={href} scroll={false} className={className} style={style}>
       {children}
     </Link>
   ) : (

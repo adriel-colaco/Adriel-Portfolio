@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { subscribe, prefersReducedMotion } from "./parallaxTicker";
 import { QUOTE_START, QUOTE_SPAN } from "./ScrollQuote";
 import { LINE_SPAN_FACTOR } from "./ScrollLine";
@@ -10,12 +10,16 @@ import ItalicI from "./ItalicI";
 import { INTRO_DURATION, INTRO_EASE } from "./intro";
 import { useEntrance } from "./Entrance";
 import SocialIcons from "./SocialIcons";
+import { drawHill, maskByHill } from "./hill";
 import { EMAIL_URL, WHATSAPP_URL, externalProps } from "./contact";
 
 // A short hold (in viewport heights) after the line's draw target completes,
 // before the circle starts, so the line's own eased draw visibly settles at its
 // end first — the fill then clearly follows it rather than overlapping.
 const START_DELAY = 0.12;
+// The hill (the blur profile) instead starts this far (in viewport heights)
+// before the line's done, so it's swelling all through the footer's way up.
+const SOFT_LEAD = 0.2;
 // The fill must finish before the page can't scroll any further. The footer is
 // the last, full-height block, so at the very bottom its top sits at y=0; we
 // complete the animation while its top is still this fraction of a viewport
@@ -31,31 +35,16 @@ const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 // as are "Let's talk?" (95→84) and the pills (105→92), to calm the footer.)
 const MASCOT_SCALE = 1.2;
 
-// On the "blur" entrance profile (the home) the circle's edge is soft: a feather
-// this deep (in viewport heights) where the blue thins out into the page, on
-// the same eased stops as the loader curtain's tail. Its alpha at each step
-// through the feather, from the solid inside out to the edge:
-const FEATHER = 0.4;
-const FEATHER_STOPS = [
-  [0, 1],
-  [0.12, 0.91],
-  [0.25, 0.74],
-  [0.38, 0.54],
-  [0.5, 0.35],
-  [0.63, 0.19],
-  [0.75, 0.08],
-  [0.88, 0.02],
-  [1, 0],
-] as const;
+// On the "blur" entrance profile (the home, the case pages) the fill isn't a
+// circle but the blue hill (hill.ts) hanging from the point the line ends (the
+// top's centre). Only the background: the footer's pieces show only where it
+// has come in behind them.
+const HOLD = 0.84; // how far the hill gets at the end of the scroll (1: the plain blue block)
 
-/** A radial mask: solid out to `r - feather`, then eased down to clear at `r`. */
-function softCircle(r: number, feather: number) {
-  const inner = r - feather;
-  const stops = FEATHER_STOPS.map(
-    ([at, alpha]) => `rgb(0 0 0 / ${alpha}) ${(inner + at * feather).toFixed(1)}px`,
-  ).join(", ");
-  return `radial-gradient(circle ${Math.max(r, 0.1).toFixed(1)}px at 50% 0%, ${stops})`;
-}
+const smooth = (a: number, b: number, x: number) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
 
 // The site's background grid (same strokes as DesktopCanvas, the middle one
 // picking up again here after stopping at the Linha's portrait), capped by a
@@ -103,43 +92,73 @@ const MASCOT_SCALE_T = 1.45;
  */
 export default function FooterReveal() {
   const ref = useRef<HTMLDivElement>(null);
+  const bellRef = useRef<HTMLCanvasElement>(null);
   const soft = useEntrance() === "blur";
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
 
-    // Hard-edged circle by default; a soft (masked) one on the blur profile.
-    const reveal = (r: number | "full", vh: number) => {
+    const bell = bellRef.current;
+    const ctx = bell?.getContext("2d");
+    const maskCanvas = soft ? document.createElement("canvas") : null;
+
+    // The hill at progress raw (0–1), only so far: at the end it still fades
+    // out along the base. The hill's own shape is slow to show at first, so
+    // the progress is pushed ahead early (exponent under 1) to have it
+    // swelling all through the footer's way up, still growing at the end.
+    const drawBell = (raw: number, W: number, H: number) => {
+      if (!bell || !ctx) return;
+      drawHill(bell, ctx, Math.pow(raw * HOLD, 0.8), W, H);
+      if (maskCanvas) maskByHill(el, bell, maskCanvas, parseFloat(bell.style.opacity || "1"));
+    };
+
+    // Hard-edged circle by default; the bell on the blur profile.
+    const reveal = (p: number, W: number, H: number) => {
       if (!soft) {
-        el.style.clipPath = r === "full" ? "none" : `circle(${r.toFixed(1)}px at 50% 0%)`;
+        const r = Math.hypot(W / 2, H) * 1.05 * p;
+        el.style.clipPath = p >= 0.999 ? "none" : `circle(${r.toFixed(1)}px at 50% 0%)`;
         return;
       }
-      if (r === "full") {
-        el.style.maskImage = "none";
-        el.style.webkitMaskImage = "none";
-        return;
+      // Only the background comes in as the hill; the footer's pieces, in the
+      // page's off-white, are there all along and show as it passes behind.
+      // It never turns into a plain blue block: it stops short, its light
+      // bands left along the footer's base and lower corners.
+      el.style.background = "transparent";
+      if (bell) {
+        bell.style.visibility = "";
+        // The whole drawing comes in from nothing over the first moments.
+        bell.style.opacity = String(smooth(0, 0.12, p));
       }
-      // The feather grows in with the circle (all feather while it's small),
-      // and the radius runs a feather past the corners so it ends solid.
-      const feather = Math.min(FEATHER * vh, r);
-      const mask = softCircle(r, feather);
-      el.style.maskImage = mask;
-      el.style.webkitMaskImage = mask;
+      drawBell(p, W, H);
     };
 
     // On both canvases (each Linha section has its own quote and line; only
     // the one on screen counts). Under reduced motion the footer just shows.
     if (prefersReducedMotion()) {
-      reveal("full", 0);
-      return;
+      const r = el.getBoundingClientRect();
+      reveal(1, r.width, r.height);
+      if (!soft) return;
+      // Its final shape, redrawn when the footer changes size.
+      const ro = new ResizeObserver(() => {
+        const b = el.getBoundingClientRect();
+        reveal(1, b.width, b.height);
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
     }
 
-    // Start hidden; the first tick sets the real radius.
-    reveal(0, window.innerHeight);
+    // Start hidden; the first tick sets the real size.
+    {
+      const r = el.getBoundingClientRect();
+      reveal(0, r.width, r.height);
+    }
 
     let cur = 0;
-    return subscribe(() => {
+    let drawn = -1;
+    let drawnW = 0;
+    let drawnH = 0;
+    const unsubscribe = subscribe(() => {
       // The visible canvas's quote and line (the other canvas's are display:none).
       const visible = (sel: string) =>
         Array.from(document.querySelectorAll<HTMLElement>(sel)).find((n) => n.getClientRects().length > 0);
@@ -163,12 +182,15 @@ export default function FooterReveal() {
         const span = line.getBoundingClientRect().height * LINE_SPAN_FACTOR;
         const footerTopAtLineDone =
           QUOTE_START * vh - QUOTE_SPAN * vh - span + gap;
-        startTop = footerTopAtLineDone - START_DELAY * vh;
+        // The hill starts with the line's last stretch (it grows out of its
+        // tip as the tip arrives); the circle waits for the line to settle.
+        startTop = footerTopAtLineDone + (soft ? SOFT_LEAD : -START_DELAY) * vh;
       }
 
       // Progress runs from the start to a little before the bottom, both
       // expressed as footer-top positions, so it always completes in time.
-      const endTop = END_MARGIN * vh;
+      // The gradient takes its time: it only fills once the footer is all on screen.
+      const endTop = (soft ? 0 : END_MARGIN) * vh;
       const denom = startTop - endTop;
       let target =
         denom > 0 ? clamp01((startTop - rect.top) / denom) : rect.top <= endTop ? 1 : 0;
@@ -176,25 +198,55 @@ export default function FooterReveal() {
       // drawing when the scroll reaches its "done" point: hold the circle
       // until the line has really finished, then let it ease up to the scroll.
       const lineDrawn = line ? parseFloat(line.dataset.drawn ?? "1") : 1;
-      if (lineDrawn < 0.999) target = 0;
+      // Eased off over the line's last stretch rather than cut to nothing
+      // (a cut made the reveal blink out and pop back as the line wavered).
+      // Not once the line's end (the footer's top) is past the middle of the
+      // screen, though: scrolled there quickly, the line may never finish.
+      const lineGone = line ? line.getBoundingClientRect().bottom < vh * 0.5 : true;
+      if (!lineGone) target *= smooth(soft ? 0.7 : 0.85, 1, lineDrawn);
 
-      // Gentle smoothing on top of the scrub — gentler still while it has a
-      // long way to catch up (after waiting for the line), so the circle
-      // blooms out instead of popping to a large size in a frame.
-      cur += (target - cur) * (target - cur > 0.15 ? 0.07 : 0.18);
-      if (Math.abs(target - cur) < 0.0015) cur = target;
-
-      // Reach every corner from the top-centre origin (+5% headroom, plus
-      // the feather on the soft circle so its edge clears the corners).
-      const maxR = Math.hypot(W / 2, H) * 1.05 + (soft ? FEATHER * vh : 0);
-      reveal(cur >= 0.999 ? "full" : cur * maxR, vh);
+      latest = { target, W, H };
+      if (!raf) {
+        last = 0;
+        raf = requestAnimationFrame(step);
+      }
     });
+
+    // The progress trails the scroll on its own clock (not the shared ticker,
+    // which sleeps soon after the scroll stops): on the blur profile by over half a
+    // second, so the hill is still swelling, slowly settling, after the
+    // scroll has come to rest at the bottom of the page.
+    const TAU = soft ? 0.6 : 0.2; // seconds to cover ~63% of the way to the scroll
+    let latest = { target: 0, W: 0, H: 0 };
+    let raf = 0;
+    let last = 0;
+    const step = (now: number) => {
+      raf = 0;
+      const dt = last ? Math.min((now - last) / 1000, 0.1) : 1 / 60;
+      last = now;
+      const { target, W, H } = latest;
+      cur += (target - cur) * (1 - Math.exp(-dt / TAU));
+      if (Math.abs(target - cur) < 0.001) cur = target;
+
+      // Only when it moved or the footer changed size.
+      if (Math.abs(cur - drawn) >= 0.0005 || W !== drawnW || H !== drawnH) {
+        drawn = cur;
+        drawnW = W;
+        drawnH = H;
+        reveal(cur, W, H);
+      }
+      if (cur !== target) raf = requestAnimationFrame(step);
+    };
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(raf);
+    };
   }, [soft]);
 
   return (
     <footer
       data-cursor-dark
-      className="relative w-full overflow-hidden bg-canvas"
+      className={`relative w-full overflow-hidden ${soft ? "" : "bg-canvas"}`}
       style={{ height: "100dvh", containerType: "inline-size" }}
     >
       {/* Background grid: the site's 4 columns, continued behind the footer so
@@ -226,8 +278,12 @@ export default function FooterReveal() {
       ))}
       <span aria-hidden className="absolute inset-x-0 top-0 bg-line" style={{ height: `${GRID_STROKE}px` }} />
 
-      {/* Blue fill, clipped to the growing circle (desktop). The footer content
-          lives inside it so it's revealed together with the flood. */}
+      {/* The bell's colour (blur profile), stretched from its small canvas. */}
+      {soft && <canvas ref={bellRef} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" />}
+
+      {/* Blue fill, clipped to the growing circle — or, on the blur profile,
+          transparent over the bell's canvas (its pieces fading in) until the
+          bell is done. The footer content lives inside it. */}
       <div ref={ref} className="absolute inset-0 bg-ink">
         {/* Desktop layout */}
         <div className="hidden h-full landscape-tablet:block portrait-tablet:hidden">
@@ -263,21 +319,23 @@ export default function FooterReveal() {
 
 // Text/icon colour from the Figma footer (node 75:2) — a lighter off-white than
 // the page canvas, so it reads cleanly on the blue.
-const FG = "#e0e0e0";
+// The page's off-white: before the blue comes in behind them the footer's
+// pieces can't be told from the background, and the blue reveals them.
+const FG = "#eaeaea";
 
 // The credit after ©2026 on the footer's bottom row.
 const CREDIT = "Designed in Figma | Vibe coded with Claude";
 
 /**
  * The footer contents, reproducing the Figma frame (node 75:2, 1440×768):
- * "Let's talk?" and the two contact pills, a full-width divider, then the ©2026
+ * "Let's talk?" and the two contact pills, then the ©2026
  * line and social row. Laid out as that 768-tall frame, pinned to the bottom of
  * the full-height blue so the bottom row always sits at the page's end, and
  * scaled in `cqw` like the rest of the canvas. (The mascot is anchored to the
  * top of the section separately.)
  */
 // Entrance timings (seconds), staggered so the footer "builds" as it's
-// revealed: heading first, then the pills, the divider, and finally the bottom
+// revealed: heading first, then the pills, and finally the bottom
 // row, all on the site's entrance rhythm (the --dur-enter / --ease-enter
 // tokens). Each piece stays hidden until the footer is in view, then plays its
 // move as a keyframe animation — `.fade-up` (a short rise with a fade) or
@@ -334,7 +392,6 @@ function FooterContent() {
 
   // The non-text pieces' entrances (none under reduced motion).
   const enter = entrance(inView, reduced);
-  const divider = enter(0.55, "draw");
   const socials = enter(0.7);
 
   return (
@@ -345,7 +402,7 @@ function FooterContent() {
           matching Figma's "Vertical trim" option. */}
       <div
         className="absolute flex items-center justify-between"
-        style={{ left: u(40), right: u(40), top: u(463), height: u(145) }}
+        style={{ left: u(40), right: u(40), top: u(506), height: u(145) }}
       >
         <p
           className="whitespace-nowrap font-serif [text-box-edge:cap_alphabetic] [text-box-trim:trim-both]"
@@ -371,14 +428,6 @@ function FooterContent() {
         </div>
       </div>
 
-      {/* Divider (Figma 6:81) — a hairline inside the content's 40px margins
-          (41 → 1399), drawn in from the left. */}
-      <div
-        aria-hidden
-        className={`absolute ${divider.className}`}
-        style={{ left: u(41), width: u(1358), top: u(668), height: "1px", backgroundColor: FG, ...divider.style }}
-      />
-
       {/* ©2026 | credit */}
       <p
         className="absolute font-mono whitespace-nowrap"
@@ -397,7 +446,7 @@ function FooterContent() {
 
 /**
  * Mobile footer: the same pieces stacked for a phone (360px frame). The mascot
- * sits at the top, and "Let's talk?", the two full-width pills, the divider and
+ * sits at the top, and "Let's talk?", the two full-width pills and
  * the ©2026 / social row are grouped at the bottom. Same entrance choreography
  * as the desktop version.
  */
@@ -433,9 +482,7 @@ function MobileFooterContent() {
   }, []);
 
   const enter = entrance(inView, reduced);
-  const mascot = enter(0.05);
   const pills = enter(0.28);
-  const divider = enter(0.5, "draw");
   const bottomRow = enter(0.6);
 
   return (
@@ -446,13 +493,13 @@ function MobileFooterContent() {
     >
       {/* Mascot at the top */}
       <MascotFace
-        className={`relative shrink-0 ${mascot.className}`}
-        style={{ width: um(131), height: um(150.93), ...mascot.style }}
+        className="relative shrink-0"
+        style={{ width: um(131), height: um(150.93) }}
       />
 
       {/* Bottom stack (Figma 1:169): "Let's talk?" with the pills 16px under
-          it, then the divider + ©2026 row 26px below */}
-      <div className="flex flex-col" style={{ gap: um(26) }}>
+          it, then the ©2026 row (no divider) 22px below */}
+      <div className="flex flex-col" style={{ gap: um(22) }}>
         <div className="flex flex-col" style={{ gap: um(16) }}>
           <h2 className="whitespace-nowrap font-serif" style={{ fontSize: um(84), lineHeight: 1, color: FG }}>
             {inView && (
@@ -471,12 +518,6 @@ function MobileFooterContent() {
         </div>
 
         <div className="flex flex-col" style={{ gap: um(16) }}>
-          {/* Inside the content's side padding, as on desktop. */}
-          <div
-            aria-hidden
-            className={divider.className}
-            style={{ height: "1px", backgroundColor: FG, ...divider.style }}
-          />
           <div className="flex items-center justify-between">
             <p
               className={`font-mono whitespace-nowrap ${bottomRow.className}`}
@@ -504,7 +545,7 @@ function MobileFooterContent() {
 /**
  * Portrait-tablet footer (820px frame): the desktop's pieces, stacked as on
  * phones — the mascot at the top; "Let's talk?", the two pills side by side
- * under it, the divider and the ©2026 / social row at the bottom. Same
+ * under it, and the ©2026 / social row at the bottom. Same
  * entrance choreography as the desktop version.
  */
 function TabletFooterContent() {
@@ -539,8 +580,6 @@ function TabletFooterContent() {
   }, []);
 
   const enter = entrance(inView, reduced);
-  const mascot = enter(0.05);
-  const divider = enter(0.55, "draw");
   const bottomRow = enter(0.7);
 
   return (
@@ -550,11 +589,11 @@ function TabletFooterContent() {
       style={{ paddingInline: ut(40), paddingTop: ut(40), paddingBottom: ut(34) }}
     >
       <MascotFace
-        className={`relative shrink-0 ${mascot.className}`}
-        style={{ width: ut(166.323 * MASCOT_SCALE_T), height: ut(191.633 * MASCOT_SCALE_T), ...mascot.style }}
+        className="relative shrink-0"
+        style={{ width: ut(166.323 * MASCOT_SCALE_T), height: ut(191.633 * MASCOT_SCALE_T) }}
       />
 
-      <div className="flex flex-col" style={{ gap: ut(60) }}>
+      <div className="flex flex-col" style={{ gap: ut(40) }}>
         <div className="flex flex-col" style={{ gap: ut(40) }}>
           <h2
             className="whitespace-nowrap font-serif [text-box-edge:cap_alphabetic] [text-box-trim:trim-both]"
@@ -573,12 +612,6 @@ function TabletFooterContent() {
         </div>
 
         <div className="flex flex-col" style={{ gap: ut(30) }}>
-          {/* Inside the side padding, as on desktop. */}
-          <div
-            aria-hidden
-            className={divider.className}
-            style={{ height: "1px", backgroundColor: FG, ...divider.style }}
-          />
           <div className="flex items-center justify-between">
             <p className="font-mono whitespace-nowrap" style={{ fontSize: ut(14), lineHeight: 1.4, color: FG }}>
               {inView && <SplitText text={`©2026 | ${CREDIT}`} stagger={0.03} startDelay={0.7} />}
@@ -631,7 +664,7 @@ function FooterSocials({ scale }: { scale: string }) {
   return (
     <SocialIcons
       style={{ "--icon-scale": scale } as CSSProperties}
-      linkClassName="text-[#e0e0e0] hover:text-white"
+      linkClassName="text-[#eaeaea] hover:text-white"
     />
   );
 }
@@ -832,6 +865,7 @@ function MascotFace({ className, style }: { className?: string; style?: CSSPrope
   const rootRef = useRef<HTMLDivElement>(null);
   const leftRef = useRef<SVGCircleElement>(null);
   const rightRef = useRef<SVGCircleElement>(null);
+  const maskId = `mascot-eyes-${useId().replace(/:/g, "")}`;
 
   useEffect(() => {
     const root = rootRef.current;
@@ -943,21 +977,30 @@ function MascotFace({ className, style }: { className?: string; style?: CSSPrope
 
   return (
     <div ref={rootRef} className={className} style={style}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/figma/footer-mascot-blank.svg"
-        alt="Adriel Colaço"
-        className="absolute inset-0 block h-full w-full"
-      />
+      {/* The face with its pupils cut out of it (holes, not blue dots), so they
+          are whatever is behind — the blue, or the bell's lighter edge while
+          the footer fades in. */}
       <svg
-        className="absolute inset-0 h-full w-full"
+        className="absolute inset-0 block h-full w-full"
         viewBox="0 0 166.323 191.633"
         preserveAspectRatio="none"
         fill="none"
-        aria-hidden
+        role="img"
+        aria-label="Adriel Colaço"
       >
-        <circle ref={leftRef} cx="50" cy="76" r="7" fill="#001FFF" />
-        <circle ref={rightRef} cx="98" cy="89" r="7" fill="#001FFF" />
+        <defs>
+          <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="166.323" height="191.633">
+            <rect width="166.323" height="191.633" fill="white" />
+            <circle ref={leftRef} cx="50" cy="76" r="7" fill="black" />
+            <circle ref={rightRef} cx="98" cy="89" r="7" fill="black" />
+          </mask>
+        </defs>
+        {/* Brightened from the drawing's #e0e0e0 to exactly the page's
+            off-white (#eaeaea), so before the blue comes in behind it the face
+            can't be told from the background. */}
+        <image
+          style={{ filter: "brightness(1.0446)" }}
+          href="/figma/footer-mascot-blank.svg" width="166.323" height="191.633" preserveAspectRatio="none" mask={`url(#${maskId})`} />
       </svg>
     </div>
   );

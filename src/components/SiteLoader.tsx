@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { prefersReducedMotion } from "./parallaxTicker";
 import { markSiteLoaded } from "./siteLoaded";
+import { drawHill } from "./hill";
 
 // The count flows through a few soft stages instead of one linear ramp: at each
 // checkpoint the target moves ahead, and the number chases it like a critically
@@ -17,7 +18,11 @@ const CHECKPOINTS = [
 const OMEGA = 4.6; // spring stiffness (rad/s): lower = softer, calmer
 // The final stretch waits for the web fonts (holding near 92%), never past MAX_MS.
 const MAX_MS = 4500;
-const LIFT_MS = 1100; // keep in sync with .site-loader transition in globals.css
+// The exit: the blue draws back up into the top's centre as the footer's hill
+// (hill.ts) run backwards, its light bands trailing over the page as it goes.
+const LIFT_MS = 2600;
+const CONTENT_MS = 1400; // the line and the count's slide up, within it
+const RISE = 0.35; // how far above the top edge the hill ends, in screen heights
 // The fill's leading edge fades into the dark track (like the Linha line's
 // tip): the fade's length, as a fraction of the hairline. It opens up as the
 // fill leaves the start and closes as it reaches the end, so 100% is solid.
@@ -69,6 +74,8 @@ const jitter = (n: number, amount: number) => n + (Math.random() * 2 - 1) * amou
  */
 export default function SiteLoader() {
   const rootRef = useRef<HTMLDivElement>(null);
+  const hillRef = useRef<HTMLCanvasElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
   const pctRef = useRef<HTMLParagraphElement>(null);
   const [gone, setGone] = useState(false);
@@ -87,19 +94,51 @@ export default function SiteLoader() {
     let raf = 0;
     let removeTimer = 0;
 
+    const done = () => {
+      markSiteLoaded();
+      setGone(true);
+    };
     const lift = () => {
       root.dataset.state = "lifting";
       body.style.overflow = prevOverflow;
-      removeTimer = window.setTimeout(() => {
-        markSiteLoaded();
-        setGone(true);
-      }, LIFT_MS + 50);
+      const hill = hillRef.current;
+      const hctx = hill?.getContext("2d");
+      const content = contentRef.current;
+      if (!hill || !hctx || !content) {
+        removeTimer = window.setTimeout(done, 50);
+        return;
+      }
+      // From the plain blue block (the hill at 1, drawn first so there's no
+      // flash) back to nothing. As it shrinks it also rises past the top edge,
+      // so it leaves through it instead of ending on a blob at the top.
+      const W = root.clientWidth;
+      const H = root.clientHeight;
+      const frame = (p: number) => drawHill(hill, hctx, p, W, H, (1 - p) ** 2 * RISE * H);
+      frame(1);
+      root.style.background = "transparent";
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - t0) / LIFT_MS);
+        // Eased in and out: it lets go gently, and settles into the top. The
+        // footer's curve mirrored (the hill barely changes near full, so it's
+        // hurried through there).
+        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        frame(Math.pow(1 - e, 1.4));
+        // The line and the count slide up and off as before, as a curtain
+        // would (an ease-in-out over the first CONTENT_MS).
+        const c = Math.min(1, (now - t0) / CONTENT_MS);
+        const ce = c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+        content.style.transform = `translateY(${(-100 * ce).toFixed(3)}%)`;
+        if (t < 1) raf = requestAnimationFrame(step);
+        else done();
+      };
+      raf = requestAnimationFrame(step);
     };
 
     if (prefersReducedMotion()) {
       // No count, no curtain (the screen is hidden via CSS under reduced motion).
-      lift();
-      return () => window.clearTimeout(removeTimer);
+      done();
+      return;
     }
 
     body.style.overflow = "hidden";
@@ -231,8 +270,13 @@ export default function SiteLoader() {
       // Desktop: the hairline and the count sit at the bottom, the count
       // right-aligned under the line. Mobile: the hairline is centred on the
       // screen and the (bigger) count hangs below it on the right.
-      className="site-loader flex flex-col justify-center bg-ink landscape-tablet:justify-end landscape-tablet:gap-[max(24px,3.6vw)] landscape-tablet:pb-[max(20px,3.5vw)]"
+      className="site-loader bg-ink"
     >
+      <canvas ref={hillRef} className="absolute inset-0 h-full w-full" />
+      <div
+        ref={contentRef}
+        className="absolute inset-0 flex flex-col justify-center landscape-tablet:justify-end landscape-tablet:gap-[max(24px,3.6vw)] landscape-tablet:pb-[max(20px,3.5vw)]"
+      >
       {/* Without JS the curtain could never lift, so drop it and let the CSS
           entrances run as usual. */}
       <noscript
@@ -291,6 +335,7 @@ export default function SiteLoader() {
         ))}
         %
       </p>
+      </div>
     </div>
   );
 }

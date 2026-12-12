@@ -273,10 +273,10 @@ body {
   position: relative;
   overflow: hidden;
   isolation: isolate;
-  color: #e0e0e0;
-  border-color: #e0e0e0;
+  color: #eaeaea;
+  border-color: #eaeaea;
   background-color: transparent;
-  --glow-fill: #e0e0e0;
+  --glow-fill: #eaeaea;
   --glow-text: #001fff;
   transition: scale var(--dur-ui) var(--ease-ui);
 }
@@ -1058,55 +1058,15 @@ body {
   will-change: auto;
 }
 
-/* Loading screen — covers the page from first paint, then lifts like a curtain
-   (translateY to -100%) once the count reaches 100%. Its ease-in-out is a
-   deliberate exception: a full-screen panel that starts from rest reads best
-   picking up speed, then slowing off the top. */
+/* Loading screen — covers the page from first paint, then draws back up into
+   the top's centre as a soft blue hill (SiteLoader, hill.ts). */
 .site-loader {
   position: fixed;
   inset: 0;
   z-index: 100;
-  transform: translateY(0);
-  transition: transform 1.1s cubic-bezier(0.65, 0, 0.35, 1);
 }
 .site-loader[data-state="lifting"] {
-  transform: translateY(-100%);
   pointer-events: none;
-}
-
-/* On the home, the curtain trails a gradient off its bottom edge,
-   from the loader's blue to fully transparent, so the lift dissolves into the
-   page instead of ending on a hard line. The tail hangs below the screen until
-   the lift, and the curtain travels its own height plus the tail's to clear. */
-[data-entrance="blur"] .site-loader {
-  --curtain-tail: 70vh;
-}
-
-[data-entrance="blur"] .site-loader::after {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  top: 100%;
-  height: var(--curtain-tail);
-  /* Eased stops (not a straight fade), so the blue thins out gradually with no
-     visible band where it starts. */
-  background: linear-gradient(
-    to bottom,
-    rgb(0 31 255 / 1) 0%,
-    rgb(0 31 255 / 0.91) 12%,
-    rgb(0 31 255 / 0.74) 25%,
-    rgb(0 31 255 / 0.54) 38%,
-    rgb(0 31 255 / 0.35) 50%,
-    rgb(0 31 255 / 0.19) 63%,
-    rgb(0 31 255 / 0.08) 75%,
-    rgb(0 31 255 / 0.02) 88%,
-    rgb(0 31 255 / 0) 100%
-  );
-  pointer-events: none;
-}
-
-[data-entrance="blur"] .site-loader[data-state="lifting"] {
-  transform: translateY(calc(-100% - var(--curtain-tail)));
 }
 
 /* While the loader is up, hold the site's entrance animations on their first
@@ -1173,3 +1133,57 @@ body:has(.canopy-light-fixed) {
   background: transparent;
 }
 
+
+/* A case open over the page (CaseModal): the page's own trailing cursor stays
+   behind; the case brings its own. */
+html[data-case-modal] .project-cursor:not(.case-modal .project-cursor) {
+  display: none;
+}
+/* The sheet arrives as one surface: its content is already in place, without
+   the page's own entrances moving inside it as it slides. (They all hold
+   their first frame only "backwards", so without them everything just shows.) */
+.case-modal :is(.rise, .rise-from-top, .rise-block, .split-word, .draw, .fade-up, .curtain-block, .curtain-edge, .line-in) {
+  animation: none !important;
+}
+
+/* In the sheet the case starts right at its top edge (no header to clear):
+   the seals hang from that edge and drop down out of it as it arrives (their
+   entrance is the one kept). */
+.case-modal [data-case-top] {
+  padding-top: 0 !important;
+}
+
+/* The ✕ centred in the margin beside the sheet (which is
+   min(1400px, 100% − 160px) wide, centred): a quarter of the spare width in,
+   less half the button. */
+@media (orientation: landscape) and (min-height: 500px), (orientation: portrait) and (min-width: 700px) {
+  .case-modal-close {
+    right: calc((100vw - min(1400px, 100vw - 160px)) / 4 - 24px);
+  }
+}
+
+/* The case's grid stays its own: never taken over by the page's canopy. */
+.case-modal .bg-line {
+  visibility: visible !important;
+}
+
+/* …and the page underneath holds still. */
+html[data-case-modal],
+html[data-case-modal] body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* The blur band under the header goes up with the header at the footer
+   (Navbar sets data-header-hidden), on the header's own curve. */
+.gradual-blur {
+  transition: translate var(--dur-ui) var(--ease-ui);
+}
+html[data-header-hidden] .gradual-blur {
+  translate: 0 -100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gradual-blur {
+    transition: none;
+  }
+}

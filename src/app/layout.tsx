@@ -28,8 +28,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({
   children,
+  modal,
 }: Readonly<{
   children: React.ReactNode;
+  /** A case opened over the page (app/@modal). */
+  modal: React.ReactNode;
 }>) {
   return (
     <html
@@ -43,6 +46,7 @@ export default function RootLayout({
       </head>
       <body>
         {children}
+        {modal}
         {/* The blue curtain that carries you from page to page. */}
         <PageTransition />
       </body>

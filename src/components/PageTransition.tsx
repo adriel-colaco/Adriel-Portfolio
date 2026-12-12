@@ -126,6 +126,10 @@ export default function PageTransition() {
         url.pathname === window.location.pathname
       )
         return;
+      // A case opened from the home opens over it (app/@modal), no curtain.
+      // and one case leads to the next inside it.
+      if (url.pathname.startsWith("/cases/") && (window.location.pathname === "/" || "caseModal" in document.documentElement.dataset))
+        return;
       if (prefersReducedMotion()) return;
 
       e.preventDefault();

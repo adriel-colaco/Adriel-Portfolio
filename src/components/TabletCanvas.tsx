@@ -124,7 +124,7 @@ function Tag({ label, wip = false }: { label: string; wip?: boolean }) {
 
 function CardLink({ href, children }: { href?: string; children: ReactNode }) {
   return href ? (
-    <Link href={href} className="block">
+    <Link href={href} scroll={false} className="block">
       {children}
     </Link>
   ) : (

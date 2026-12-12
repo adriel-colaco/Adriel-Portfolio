@@ -172,6 +172,13 @@ export default function Navbar({ entranceDelay }: { entranceDelay?: number } = {
   // Stays put while the menu is open (it's a full-screen panel of its own).
   const hiddenAtFooter = atFooter && !open;
 
+  // The blur band under the header (GradualBlur) leaves with it.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (hiddenAtFooter) root.dataset.headerHidden = "";
+    else delete root.dataset.headerHidden;
+  }, [hiddenAtFooter]);
+
   // Magnetic icon: the toggle's inner icon drifts a little toward the cursor
   // while it hovers the button (within the same padded zone as the cursor
   // magnet), easing back to centre on leave. Disabled under reduced motion.
@@ -250,7 +257,7 @@ export default function Navbar({ entranceDelay }: { entranceDelay?: number } = {
           (globals.css), which the desktop hero centres its heading against. */}
       <header
         style={{ transform: hiddenAtFooter ? "translateY(-160%)" : "translateY(0)" }}
-        className="fixed inset-x-0 top-[10px] z-50 px-[20px] transition-transform duration-(--dur-ui) ease-(--ease-ui) motion-reduce:transition-none landscape-tablet:top-[calc(20px*var(--nav-zoom))] landscape-tablet:px-0"
+        className="pointer-events-none fixed inset-x-0 top-[10px] z-50 px-[20px] transition-transform duration-(--dur-ui) ease-(--ease-ui) motion-reduce:transition-none landscape-tablet:top-[calc(20px*var(--nav-zoom))] landscape-tablet:px-0"
       >
         {/* The load-in (part of the hero entrance, see intro.ts) drops down from
             the top edge, and lives on this inner wrapper so it never fights the
@@ -277,7 +284,9 @@ export default function Navbar({ entranceDelay }: { entranceDelay?: number } = {
             // is 386×70, scaled with its contents by --nav-zoom. Portrait
             // tablets keep their 80px-tall, 45% pill (its minimum scaled down
             // by --nav-zoom).
-            className={`glass-pill flex flex-col overflow-hidden rounded-[33px] transition-[width,height,background-color] landscape-tablet:rounded-[calc(35px*var(--nav-zoom))] portrait-tablet:rounded-[calc(40px*var(--nav-zoom))] ${
+            // The header spans the screen's width (to centre the pill), but only
+            // the pill takes clicks: the page under the rest of it stays clickable.
+            className={`glass-pill pointer-events-auto flex flex-col overflow-hidden rounded-[33px] transition-[width,height,background-color] landscape-tablet:rounded-[calc(35px*var(--nav-zoom))] portrait-tablet:rounded-[calc(40px*var(--nav-zoom))] ${
               open
                 ? "glass-pill--open h-[calc(100dvh-20px)] w-full max-w-[650px] duration-[1s] ease-(--ease-enter) landscape-tablet:h-[calc(100dvh-40px*var(--nav-zoom))] landscape-tablet:w-[97.222%] landscape-tablet:max-w-none"
                 : "h-[66px] w-full max-w-[650px] delay-[60ms] duration-(--dur-ui) ease-(--ease-enter) landscape-tablet:h-[calc(70px*var(--nav-zoom))] landscape-tablet:w-[calc(386px*var(--nav-zoom))] landscape-tablet:max-w-none portrait-tablet:h-[calc(80px*var(--nav-zoom))] portrait-tablet:w-[max(45.139%,calc(430px*var(--nav-zoom)))]"

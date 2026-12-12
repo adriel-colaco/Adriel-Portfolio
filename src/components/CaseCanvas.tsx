@@ -274,6 +274,11 @@ const moreWorksOf = (c: Case) =>
     .filter((p): p is Project => !!p?.href)
     .slice(0, 3);
 
+// The rows with their indexes, all or just the first / the rest (a case opened
+// as a sheet shows its first image above the intro).
+const pick = <T,>(rows: T[], only?: "first" | "rest") =>
+  rows.map((row, r) => [row, r] as const).filter(([, r]) => (only === "first" ? r === 0 : only === "rest" ? r > 0 : true));
+
 /* ------------------------------------------------------------------ desktop */
 
 // "More works ↘": the title row and hairline of the home's section titles (a
@@ -282,35 +287,66 @@ const moreWorksOf = (c: Case) =>
 const ROW = 24;
 const LABEL_CAP = 14 * 0.71;
 
-function CaseDesktop({ data }: { data: Case }) {
+function CaseDesktop({ data, more = true, imageFirst = false }: { data: Case; more?: boolean; imageFirst?: boolean }) {
   const works = moreWorksOf(data);
+  // Under the first image (the sheet) the intro stands a little taller and its
+  // summary is a size up.
+  const summarySize = imageFirst ? 18 : 15;
+
+  // The image rows (all, or the first / the rest: see imageFirst).
+  const rowsBlock = (only?: "first" | "rest") => (
+      <div className="relative flex flex-col" style={{ marginTop: only === "first" ? 0 : u(GAP), marginInline: `-${u(GRID[0] + INSET)}` }}>
+        {pick(data.rows, only).map(([row, r]) => {
+          const n = row.images.length;
+          const cellW = BLEED_W / n;
+          const height = ((row.height ?? DEFAULT_ROW_HEIGHT) * BLEED_W) / CONTENT_W + (isPadded(row) ? 2 * PAD_DESKTOP : 0);
+          return (
+            <div key={r} className="flex" style={{ height: u(height) }}>
+              {row.images.map((block, i) => (
+                <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative h-full overflow-hidden" style={{ width: u(cellW), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
+                  <Inset pad={isPadded(row) ? u(PAD_DESKTOP) : undefined}>
+                    <BlockMedia block={block} sizes={`${Math.round((cellW / 1440) * 100)}vw`} />
+                  </Inset>
+                </Block>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+  );
 
   return (
     <div className="hidden w-full landscape-tablet:block portrait-tablet:hidden" style={{ containerType: "inline-size" }}>
       <ProjectCursor />
       <div
         className="relative w-full"
-        style={{ paddingTop: `calc(var(--header-bottom) + ${u(20)})`, paddingInline: u(GRID[0] + INSET), paddingBottom: u(200) }}
+        data-case-top
+        style={{ paddingTop: `calc(var(--header-bottom) + ${u(20)})`, paddingInline: u(GRID[0] + INSET), paddingBottom: more ? u(200) : 0 }}
       >
         <Grid lines={GRID} unit={u} />
+
+        {imageFirst && rowsBlock("first")}
 
         {/* Intro (Figma 2:94 + 2:81): two 680×410 areas, each across two
             columns (taller when a longer summary needs it), no box around
             them — the grid frames them, as on the home. */}
-        <div className="relative grid" style={{ gridTemplateColumns: `repeat(2, ${u(680)})`, columnGap: u(GAP), minHeight: u(410) }}>
+        <div className="relative grid" style={{ gridTemplateColumns: `repeat(2, ${u(680)})`, columnGap: u(GAP), minHeight: u(imageFirst ? 520 : 410) }}>
           <div className="relative">
             <div className="relative flex h-full items-end">
               {data.seals && <Seals seals={data.seals} unit={u} width={36} textSize={17.6} side="left" inset={20} enter={sealsEnter} />}
               {/* The summary's last line sits level with the facts table's last row
                   (its text centred in the same 48px band), so the two columns
                   share a base. */}
-              <div className="flex flex-col" style={{ paddingTop: u(20), paddingBottom: u((48 - 15 * 1.5) / 2), paddingInline: u(10), gap: u(20) }}>
+              <div
+                className="flex flex-col"
+                style={{ paddingTop: u(20), paddingBottom: u((48 - summarySize * 1.5) / 2), paddingInline: u(10), gap: u(20) }}
+              >
                 <h1 className={`${DROP} font-serif leading-none text-ink`} style={{ fontSize: u(TITLE_SIZE), ...timing(introAt(INTRO_DESKTOP, data.facts.length).title) }}>
                   <ItalicI>{data.title}</ItalicI>
                 </h1>
                 <p
                   className={`${DROP} font-mono text-muted`}
-                  style={{ fontSize: u(15), lineHeight: 1.5, letterSpacing: "-0.03em", ...timing(introAt(INTRO_DESKTOP, data.facts.length).summary) }}
+                  style={{ fontSize: u(summarySize), lineHeight: 1.5, letterSpacing: "-0.03em", ...timing(introAt(INTRO_DESKTOP, data.facts.length).summary) }}
                 >
                   <Summary text={data.summary} />
                 </p>
@@ -344,61 +380,10 @@ function CaseDesktop({ data }: { data: Case }) {
         {/* Image blocks, row by row, edge to edge (no gaps between them, as on
             Behance) and full bleed: out past the content's inset to the
             screen's sides. */}
-        <div className="relative flex flex-col" style={{ marginTop: u(GAP), marginInline: `-${u(GRID[0] + INSET)}` }}>
-          {data.rows.map((row, r) => {
-            const n = row.images.length;
-            const cellW = BLEED_W / n;
-            const height = ((row.height ?? DEFAULT_ROW_HEIGHT) * BLEED_W) / CONTENT_W + (isPadded(row) ? 2 * PAD_DESKTOP : 0);
-            return (
-              <div key={r} className="flex" style={{ height: u(height) }}>
-                {row.images.map((block, i) => (
-                  <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative h-full overflow-hidden" style={{ width: u(cellW), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
-                    <Inset pad={isPadded(row) ? u(PAD_DESKTOP) : undefined}>
-                      <BlockMedia block={block} sizes={`${Math.round((cellW / 1440) * 100)}vw`} />
-                    </Inset>
-                  </Block>
-                ))}
-              </div>
-            );
-          })}
-        </div>
+        {rowsBlock(imageFirst ? "rest" : undefined)}
 
         {/* More works (Figma 2:131): the title + CTA in the first column, three cards after it */}
-        {works.length > 0 && (
-          <Reveal
-            className="relative grid"
-            style={{ marginTop: u(120), gridTemplateColumns: WORK_COLS.map(u).join(" "), columnGap: u(GAP) }}
-            rootMargin="0px 0px -20% 0px"
-          >
-            <div className="flex flex-col justify-between" style={{ height: u(448) }}>
-              <div>
-                <div
-                  className="rise flex items-center justify-between text-muted"
-                  style={{ height: u(ROW), paddingInline: u(10), fontSize: u(14), lineHeight: 1.4, ...timing(0) }}
-                >
-                  <h2 className="whitespace-nowrap font-mono font-normal [text-box-edge:cap_alphabetic] [text-box-trim:trim-both]">
-                    More works
-                  </h2>
-                  <ArrowIcon glyph="down-right" style={{ width: u(20), height: u(20) }} />
-                </div>
-                <div
-                  aria-hidden
-                  className="draw bg-line"
-                  style={{ marginTop: u(20 - (ROW - LABEL_CAP) / 2), marginInline: `-${u(INSET)}`, height: `${GRID_STROKE}px`, ...timing(0.1) }}
-                />
-              </div>
-              <div className="rise" style={{ marginInline: u(10), height: u(56), ...timing(0.3) }}>
-                <HeroCTA label="See more projects" icon="plus" href="/" fontSize={u(28)} iconSize={u(24)} paddingLeft={u(24)} paddingRight={u(20)} />
-              </div>
-            </div>
-
-            {works.map((project, i) => (
-              <div key={project.name} className="rise" style={timing(0.15 + i * STAGGER)}>
-                <WorkCard project={project} unit={u} imageHeight={448} titleSize={36} variant="desktop" frame={{ width: WORK_COLS[i + 1], canvas: 1440 }} />
-              </div>
-            ))}
-          </Reveal>
-        )}
+        {more && <MoreDesktop works={works} />}
       </div>
     </div>
   );
@@ -418,20 +403,44 @@ const TITLE_BOX_T = 360; // the title box's height (at least)
 const INTRO_TABLET: IntroLayout = { height: (n) => TITLE_BOX_T + n * 48, title: 130, summary: 214, rowHeight: 48 };
 const WORK_IMAGE_T = 460;
 
-function CaseTablet({ data }: { data: Case }) {
+function CaseTablet({ data, more = true, imageFirst = false }: { data: Case; more?: boolean; imageFirst?: boolean }) {
   const works = moreWorksOf(data);
   const at = introAt(INTRO_TABLET, data.facts.length);
+
+  // The image rows (all, or the first / the rest: see imageFirst).
+  const rowsBlock = (only?: "first" | "rest") => (
+      <div className="flex flex-col" style={{ marginInline: `-${ut(GRID_T[0] + INSET)}` }}>
+        {pick(data.rows, only).map(([row, r]) => {
+          const n = row.images.length;
+          const cellW = 820 / n;
+          const height = ((row.height ?? DEFAULT_ROW_HEIGHT) * 820) / CONTENT_W + (isPadded(row) ? 2 * PAD_TABLET : 0);
+          return (
+            <div key={r} className="flex" style={{ height: ut(height) }}>
+              {row.images.map((block, i) => (
+                <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative h-full overflow-hidden" style={{ width: ut(cellW), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
+                  <Inset pad={isPadded(row) ? ut(PAD_TABLET) : undefined}>
+                    <BlockMedia block={block} sizes={`${Math.round((cellW / 820) * 100)}vw`} />
+                  </Inset>
+                </Block>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+  );
 
   return (
     <div className="hidden w-full portrait-tablet:block" style={{ containerType: "inline-size" }}>
       <ProjectCursor />
       <div
         className="relative w-full"
-        style={{ paddingTop: `calc(var(--header-bottom) + ${ut(20)})`, paddingInline: ut(GRID_T[0] + INSET), paddingBottom: ut(160) }}
+        data-case-top
+        style={{ paddingTop: `calc(var(--header-bottom) + ${ut(20)})`, paddingInline: ut(GRID_T[0] + INSET), paddingBottom: more ? ut(160) : 0 }}
       >
         <Grid lines={GRID_T} unit={ut} />
 
         <div className="relative flex flex-col" style={{ gap: ut(GAP) }}>
+          {imageFirst && rowsBlock("first")}
           <div className="relative">
             <div
               className="relative flex flex-col justify-end"
@@ -470,62 +479,12 @@ function CaseTablet({ data }: { data: Case }) {
 
           {/* Image blocks, row by row and edge to edge: the desktop's rows
               scaled to the screen's full width (full bleed) */}
-          <div className="flex flex-col" style={{ marginInline: `-${ut(GRID_T[0] + INSET)}` }}>
-            {data.rows.map((row, r) => {
-              const n = row.images.length;
-              const cellW = 820 / n;
-              const height = ((row.height ?? DEFAULT_ROW_HEIGHT) * 820) / CONTENT_W + (isPadded(row) ? 2 * PAD_TABLET : 0);
-              return (
-                <div key={r} className="flex" style={{ height: ut(height) }}>
-                  {row.images.map((block, i) => (
-                    <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative h-full overflow-hidden" style={{ width: ut(cellW), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
-                      <Inset pad={isPadded(row) ? ut(PAD_TABLET) : undefined}>
-                        <BlockMedia block={block} sizes={`${Math.round((cellW / 820) * 100)}vw`} />
-                      </Inset>
-                    </Block>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
+          {rowsBlock(imageFirst ? "rest" : undefined)}
         </div>
 
         {/* More works: the title row across both columns, the cards on the
             2 columns, "See more projects" in the cell after the last card */}
-        {works.length > 0 && (
-          <Reveal className="relative" style={{ marginTop: ut(100) }} rootMargin="0px 0px -20% 0px">
-            <div
-              className="rise flex items-center justify-between text-muted"
-              style={{ height: ut(ROW), paddingInline: ut(10), fontSize: ut(14), lineHeight: 1.4, ...timing(0) }}
-            >
-              <h2 className="whitespace-nowrap font-mono font-normal [text-box-edge:cap_alphabetic] [text-box-trim:trim-both]">
-                More works
-              </h2>
-              <ArrowIcon glyph="down" style={{ width: ut(20), height: ut(20) }} />
-            </div>
-            <div
-              aria-hidden
-              className="draw bg-line"
-              style={{ marginTop: ut(20 - (ROW - LABEL_CAP) / 2), marginInline: `-${ut(INSET)}`, height: `${GRID_STROKE}px`, ...timing(0.1) }}
-            />
-
-            <div
-              className="grid"
-              style={{ marginTop: ut(20), gridTemplateColumns: `repeat(2, ${ut(COL_W_T)})`, columnGap: ut(GAP), rowGap: ut(80) }}
-            >
-              {works.map((project, i) => (
-                <div key={project.name} className="rise" style={timing(0.15 + i * STAGGER)}>
-                  <WorkCard project={project} unit={ut} imageHeight={WORK_IMAGE_T} titleSize={32} variant="desktop" frame={{ width: COL_W_T, canvas: 820 }} />
-                </div>
-              ))}
-              <div className="flex flex-col justify-end" style={{ height: ut(WORK_IMAGE_T) }}>
-                <div className="rise" style={{ marginInline: ut(10), height: ut(56), ...timing(0.3) }}>
-                  <HeroCTA label="See more projects" icon="plus" href="/" fontSize={ut(28)} iconSize={ut(24)} paddingLeft={ut(24)} paddingRight={ut(20)} />
-                </div>
-              </div>
-            </div>
-          </Reveal>
-        )}
+        {more && <MoreTablet works={works} />}
       </div>
     </div>
   );
@@ -539,18 +498,38 @@ function CaseTablet({ data }: { data: Case }) {
 const CONTENT_W_M = 320; // 10px inside the margin strokes
 const GAP_M = 10;
 
-function CaseMobile({ data }: { data: Case }) {
+function CaseMobile({ data, more = true, imageFirst = false }: { data: Case; more?: boolean; imageFirst?: boolean }) {
   const works = moreWorksOf(data);
+
+  // The image rows (all, or the first / the rest: see imageFirst).
+  const rowsBlock = (only?: "first" | "rest") => (
+      <div className="flex flex-col" style={{ marginInline: `-${um(GRID_M[0] + INSET)}` }}>
+        {pick(data.rows, only).flatMap(([row, r]) => {
+          const n = row.images.length;
+          const cellW = CONTENT_W / n;
+          const height = ((row.height ?? DEFAULT_ROW_HEIGHT) * 360) / cellW + (isPadded(row) ? 2 * PAD_MOBILE : 0);
+          return row.images.map((block, i) => (
+            <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative w-full overflow-hidden" style={{ height: um(height), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
+              <Inset pad={isPadded(row) ? um(PAD_MOBILE) : undefined}>
+                <BlockMedia block={block} sizes="100vw" />
+              </Inset>
+            </Block>
+          ));
+        })}
+      </div>
+  );
 
   return (
     <div className="w-full landscape-tablet:hidden" style={{ containerType: "inline-size" }}>
       <div
         className="relative w-full"
-        style={{ paddingTop: `calc(var(--header-bottom) + ${um(GAP_M)})`, paddingInline: um(GRID_M[0] + INSET), paddingBottom: um(100) }}
+        data-case-top
+        style={{ paddingTop: `calc(var(--header-bottom) + ${um(GAP_M)})`, paddingInline: um(GRID_M[0] + INSET), paddingBottom: more ? um(100) : 0 }}
       >
         <Grid lines={GRID_M} unit={um} />
 
         <div className="relative flex flex-col" style={{ gap: um(GAP_M) }}>
+          {imageFirst && rowsBlock("first")}
           {/* Intro: the title with the facts table straight under it, no box
               around them (the grid frames them, as on the home). */}
           <div className="relative">
@@ -589,68 +568,200 @@ function CaseMobile({ data }: { data: Case }) {
           </div>
 
           {/* Image blocks, stacked edge to edge, full bleed (the screen's width) */}
-          <div className="flex flex-col" style={{ marginInline: `-${um(GRID_M[0] + INSET)}` }}>
-            {data.rows.flatMap((row, r) => {
-              const n = row.images.length;
-              const cellW = CONTENT_W / n;
-              const height = ((row.height ?? DEFAULT_ROW_HEIGHT) * 360) / cellW + (isPadded(row) ? 2 * PAD_MOBILE : 0);
-              return row.images.map((block, i) => (
-                <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative w-full overflow-hidden" style={{ height: um(height), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
-                  <Inset pad={isPadded(row) ? um(PAD_MOBILE) : undefined}>
-                    <BlockMedia block={block} sizes="100vw" />
-                  </Inset>
-                </Block>
-              ));
-            })}
-          </div>
+          {rowsBlock(imageFirst ? "rest" : undefined)}
         </div>
 
         {/* More works */}
-        {works.length > 0 && (
-          <div className="relative flex flex-col" style={{ marginTop: um(60), gap: um(40) }}>
-            {/* The title's hairline sits 10px above the first card (the column's
-                40px gap, less 30). */}
-            <Reveal style={{ marginBottom: um(-30) }}>
-              <div
-                className="rise flex items-center justify-between text-muted"
-                style={{ fontSize: um(13), lineHeight: 1.4, ...timing(0) }}
-              >
-                <h2 className="whitespace-nowrap font-mono font-normal">More works</h2>
-                <ArrowIcon glyph="down" style={{ width: um(16), height: um(16) }} />
-              </div>
-              <div
-                aria-hidden
-                className="draw bg-line"
-                style={{ marginTop: um(16), marginInline: `-${um(INSET)}`, height: `${GRID_STROKE}px`, ...timing(0.1) }}
-              />
-            </Reveal>
-
-            {works.map((project) => (
-              <Reveal key={project.name}>
-                <div className="rise" style={timing(0)}>
-                  <WorkCard project={project} unit={um} imageHeight={328} titleSize={32} variant="mobile" frame={{ width: CONTENT_W_M, canvas: 360 }} />
-                </div>
-              </Reveal>
-            ))}
-
-            <Reveal style={{ height: um(52) }}>
-              <div className="rise h-full" style={timing(0)}>
-                <HeroCTA label="See more projects" icon="plus" href="/" fontSize={um(24)} iconSize={um(22)} paddingLeft={um(22)} paddingRight={um(18)} />
-              </div>
-            </Reveal>
-          </div>
-        )}
+        {more && <MoreMobile works={works} />}
       </div>
     </div>
   );
 }
 
-export default function CaseCanvas({ data }: { data: Case }) {
+type MoreProps = { works: Project[] };
+
+function MoreDesktop({ works }: MoreProps) {
+  if (!works.length) return null;
+  return (
+    <Reveal
+      className="relative grid"
+      style={{ marginTop: u(120), gridTemplateColumns: WORK_COLS.map(u).join(" "), columnGap: u(GAP) }}
+      rootMargin="0px 0px -20% 0px"
+    >
+      <div className="flex flex-col justify-between" style={{ height: u(448) }}>
+        <div>
+          <div
+            className="rise flex items-center justify-between text-muted"
+            style={{ height: u(ROW), paddingInline: u(10), fontSize: u(14), lineHeight: 1.4, ...timing(0) }}
+          >
+            <h2 className="whitespace-nowrap font-mono font-normal [text-box-edge:cap_alphabetic] [text-box-trim:trim-both]">
+              More works
+            </h2>
+            <ArrowIcon glyph="down-right" style={{ width: u(20), height: u(20) }} />
+          </div>
+          <div
+            aria-hidden
+            className="draw bg-line"
+            style={{ marginTop: u(20 - (ROW - LABEL_CAP) / 2), marginInline: `-${u(INSET)}`, height: `${GRID_STROKE}px`, ...timing(0.1) }}
+          />
+        </div>
+        <div className="rise" style={{ marginInline: u(10), height: u(56), ...timing(0.3) }}>
+          <HeroCTA label="See more projects" icon="plus" href="/" fontSize={u(28)} iconSize={u(24)} paddingLeft={u(24)} paddingRight={u(20)} />
+        </div>
+      </div>
+
+      {works.map((project, i) => (
+        <div key={project.name} className="rise" style={timing(0.15 + i * STAGGER)}>
+          <WorkCard project={project} unit={u} imageHeight={448} titleSize={36} variant="desktop" frame={{ width: WORK_COLS[i + 1], canvas: 1440 }} />
+        </div>
+      ))}
+    </Reveal>
+  );
+}
+
+function MoreTablet({ works }: MoreProps) {
+  if (!works.length) return null;
+  return (
+    <Reveal className="relative" style={{ marginTop: ut(100) }} rootMargin="0px 0px -20% 0px">
+      <div
+        className="rise flex items-center justify-between text-muted"
+        style={{ height: ut(ROW), paddingInline: ut(10), fontSize: ut(14), lineHeight: 1.4, ...timing(0) }}
+      >
+        <h2 className="whitespace-nowrap font-mono font-normal [text-box-edge:cap_alphabetic] [text-box-trim:trim-both]">
+          More works
+        </h2>
+        <ArrowIcon glyph="down" style={{ width: ut(20), height: ut(20) }} />
+      </div>
+      <div
+        aria-hidden
+        className="draw bg-line"
+        style={{ marginTop: ut(20 - (ROW - LABEL_CAP) / 2), marginInline: `-${ut(INSET)}`, height: `${GRID_STROKE}px`, ...timing(0.1) }}
+      />
+
+      <div
+        className="grid"
+        style={{ marginTop: ut(20), gridTemplateColumns: `repeat(2, ${ut(COL_W_T)})`, columnGap: ut(GAP), rowGap: ut(80) }}
+      >
+        {works.map((project, i) => (
+          <div key={project.name} className="rise" style={timing(0.15 + i * STAGGER)}>
+            <WorkCard project={project} unit={ut} imageHeight={WORK_IMAGE_T} titleSize={32} variant="desktop" frame={{ width: COL_W_T, canvas: 820 }} />
+          </div>
+        ))}
+        <div className="flex flex-col justify-end" style={{ height: ut(WORK_IMAGE_T) }}>
+          <div className="rise" style={{ marginInline: ut(10), height: ut(56), ...timing(0.3) }}>
+            <HeroCTA label="See more projects" icon="plus" href="/" fontSize={ut(28)} iconSize={ut(24)} paddingLeft={ut(24)} paddingRight={ut(20)} />
+          </div>
+        </div>
+      </div>
+    </Reveal>
+  );
+}
+
+function MoreMobile({ works }: MoreProps) {
+  if (!works.length) return null;
+  return (
+    <div className="relative flex flex-col" style={{ marginTop: um(60), gap: um(40) }}>
+      {/* The title's hairline sits 10px above the first card (the column's
+          40px gap, less 30). */}
+      <Reveal style={{ marginBottom: um(-30) }}>
+        <div
+          className="rise flex items-center justify-between text-muted"
+          style={{ fontSize: um(13), lineHeight: 1.4, ...timing(0) }}
+        >
+          <h2 className="whitespace-nowrap font-mono font-normal">More works</h2>
+          <ArrowIcon glyph="down" style={{ width: um(16), height: um(16) }} />
+        </div>
+        <div
+          aria-hidden
+          className="draw bg-line"
+          style={{ marginTop: um(16), marginInline: `-${um(INSET)}`, height: `${GRID_STROKE}px`, ...timing(0.1) }}
+        />
+      </Reveal>
+
+      {works.map((project) => (
+        <Reveal key={project.name}>
+          <div className="rise" style={timing(0)}>
+            <WorkCard project={project} unit={um} imageHeight={328} titleSize={32} variant="mobile" frame={{ width: CONTENT_W_M, canvas: 360 }} />
+          </div>
+        </Reveal>
+      ))}
+
+      <Reveal style={{ height: um(52) }}>
+        <div className="rise h-full" style={timing(0)}>
+          <HeroCTA label="See more projects" icon="plus" href="/" fontSize={um(24)} iconSize={um(22)} paddingLeft={um(22)} paddingRight={um(18)} />
+        </div>
+      </Reveal>
+    </div>
+  );
+}
+
+const px = (n: number) => `${n}px`;
+
+/** One of the other cases under the sheet: its cover with its tags (drifting,
+ *  zooming on hover, the case's cursor over it), then its name in white on
+ *  the backdrop. */
+function SheetWork({ project, frame }: { project: Project; frame: { width: number; height: number; canvas: number } }) {
+  return (
+    <Link href={project.href ?? "/"} className="group flex flex-col gap-[16px]">
+      <div className="relative w-full overflow-hidden bg-white/5" data-project-card style={{ aspectRatio: `${frame.width} / ${frame.height}` }}>
+        <ParallaxImage src={project.image} alt={project.name} frame={frame} objectPosition={project.objectPosition} />
+        {project.seals && <Seals seals={project.seals} unit={px} width={28} textSize={13.7} />}
+        {/* Its tags on the image, as on the home's cards. */}
+        <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-start" style={tagsBoxStyle(px, "desktop")}>
+          {project.tags.map((tag) => (
+            <Tag key={tag} label={tag} unit={px} variant="desktop" />
+          ))}
+        </div>
+      </div>
+      <p className="font-serif text-[28px] leading-none text-white landscape-tablet:text-[32px]">
+        <ItalicI>{project.name}</ItalicI>
+      </p>
+    </Link>
+  );
+}
+
+/** "More works" for a case opened as a sheet (CaseModal), on the dark
+ *  backdrop under it, as wide as the sheet: a title row (the heading, "See
+ *  more projects" on the right, a hairline under them), then the other cases
+ *  side by side — three across on desktop and tablet, a column on mobile. */
+export function CaseMoreWorks({ data }: { data: Case }) {
+  const works = moreWorksOf(data);
+  if (!works.length) return null;
+  return (
+    <section className="px-[10px] pb-[64px] pt-[48px] landscape-tablet:px-0 landscape-tablet:pb-[96px] landscape-tablet:pt-[72px]">
+      <div className="flex items-center justify-between gap-[16px] border-b border-white/15 pb-[20px]">
+        <h2 className="font-serif text-[36px] font-normal leading-none text-white landscape-tablet:text-[48px]">
+          More works
+        </h2>
+        <div className="h-[48px] w-[220px] shrink-0 landscape-tablet:h-[56px] landscape-tablet:w-[260px]">
+          <HeroCTA label="See more projects" icon="plus" href="/" fontSize="22px" iconSize="20px" paddingLeft="20px" paddingRight="16px" />
+        </div>
+      </div>
+      {/* Desktop and tablet: three across. */}
+      <div className="mt-[24px] hidden grid-cols-3 gap-[20px] landscape-tablet:grid">
+        {works.map((project) => (
+          <SheetWork key={project.name} project={project} frame={{ width: 453, height: 540, canvas: 1440 }} />
+        ))}
+      </div>
+      {/* Mobile: a column. */}
+      <div className="mt-[20px] flex flex-col gap-[36px] landscape-tablet:hidden">
+        {works.map((project) => (
+          <SheetWork key={project.name} project={project} frame={{ width: 355, height: 400, canvas: 375 }} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The case in its three layouts. For a case opened as a sheet: `more={false}`
+ *  leaves "More works" out (the sheet shows it apart, CaseMoreWorks), and
+ *  `imageFirst` puts the first image row above the intro. */
+export default function CaseCanvas({ data, more = true, imageFirst = false }: { data: Case; more?: boolean; imageFirst?: boolean }) {
   return (
     <>
-      <CaseDesktop data={data} />
-      <CaseTablet data={data} />
-      <CaseMobile data={data} />
+      <CaseDesktop data={data} more={more} imageFirst={imageFirst} />
+      <CaseTablet data={data} more={more} imageFirst={imageFirst} />
+      <CaseMobile data={data} more={more} imageFirst={imageFirst} />
     </>
   );
 }

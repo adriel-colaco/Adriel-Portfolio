@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { prefersReducedMotion } from "./parallaxTicker";
+import { whenGpuKnown } from "./softwareGpu";
+import GradualBlur from "./GradualBlur";
 
 // The panel is a sheet: one opaque surface that slides up from the bottom of
 // the screen and goes back down the same way, while the page behind dims. The
@@ -23,6 +25,9 @@ const BLUR = "blur(16px)"; // the page behind, out of focus
 // history, and closing goes to it instead. Held while one case replaces
 // another inside the modal; cleared once it closes.
 let landedOnCase: boolean | null = null;
+
+// The layers of the blur under the ✕ (none until the page knows it has a GPU).
+const closeBlur = () => Array.from(document.querySelectorAll<HTMLElement>(".case-close-blur > *"));
 const leave = (router: ReturnType<typeof useRouter>) => {
   if (landedOnCase) {
     landedOnCase = false;
@@ -71,21 +76,37 @@ export default function CaseModal({
     [...sheets, backdrop, button].forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
     const reduce = prefersReducedMotion();
     const opts = { duration: reduce ? 200 : CLOSE_MS, easing: reduce ? "ease" : EASE_OUT, fill: "forwards" as const };
+    const blurred = from.blur !== "none" && from.blur !== "";
     backdrop.animate(
-      [
-        { backgroundColor: from.dim, backdropFilter: from.blur === "none" ? "blur(0px)" : from.blur },
-        { backgroundColor: CLEAR, backdropFilter: "blur(0px)" },
-      ],
+      blurred
+        ? [
+            { backgroundColor: from.dim, backdropFilter: from.blur },
+            { backgroundColor: CLEAR, backdropFilter: "blur(0px)" },
+          ]
+        : [{ backgroundColor: from.dim }, { backgroundColor: CLEAR }],
       opts,
     );
     button.animate([{ opacity: getComputedStyle(button).opacity }, { opacity: 0 }], opts);
+    closeBlur().forEach((el) => {
+      el.getAnimations().forEach((x) => x.cancel());
+      el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], opts);
+    });
     const moves = sheets.map((el) =>
       reduce
         ? el.animate([{ opacity: 1 }, { opacity: 0 }], opts)
         : el.animate([{ transform: from.sheet === "none" ? "none" : from.sheet }, { transform: BELOW }], opts),
     );
+    // Held still while it goes: no scrolling it under the moving sheet. Then,
+    // once it's down, out of sight before it's taken away — leaving the case
+    // shortens the overlay's content, and scrolled near its end the overlay
+    // would pull the (moved) sheet back into view for a frame.
+    const overlay = overlayRef.current;
+    if (overlay) overlay.style.overflow = "hidden";
     const out = moves[0];
-    out.finished.then(() => leave(router));
+    out.finished.then(() => {
+      if (overlay) overlay.style.visibility = "hidden";
+      leave(router);
+    });
   }, [router]);
 
   useEffect(() => {
@@ -94,20 +115,30 @@ export default function CaseModal({
       const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
       landedOnCase = !!nav && new URL(nav.name).pathname.startsWith("/cases/");
     }
+    let forgetGpu = () => {};
     const html = document.documentElement;
     html.dataset.caseModal = "";
     panelRef.current?.focus({ preventScroll: true });
     {
       const reduce = prefersReducedMotion();
       const opts = { duration: reduce ? 200 : OPEN_MS, easing: reduce ? "ease" : EASE_IN };
-      veilRef.current?.animate(
-        [
-          { backgroundColor: CLEAR, backdropFilter: "blur(0px)" },
-          { backgroundColor: DIM, backdropFilter: BLUR },
-        ],
-        opts,
-      );
+      // The page behind goes out of focus too — but not without a graphics
+      // chip (softwareGpu), where a full-screen backdrop blur takes seconds:
+      // there it's only dimmed.
+      // (The answer is there at once, but on the visit's very first page,
+      // where it takes a moment and the loading screen is still up.)
+      const veil = veilRef.current;
+      veil?.animate([{ backgroundColor: CLEAR }, { backgroundColor: DIM }], opts);
+      forgetGpu = whenGpuKnown((soft) => {
+        if (!veil || soft) return;
+        veil.style.backdropFilter = BLUR;
+        veil.style.setProperty("-webkit-backdrop-filter", BLUR);
+        veil.animate([{ backdropFilter: "blur(0px)" }, { backdropFilter: BLUR }], opts);
+      });
       buttonRef.current?.animate([{ opacity: 0 }, { opacity: 1 }], opts);
+      // (Its blur's layers each, not their box: an opacity on the box would
+      // leave them nothing behind them to blur.)
+      closeBlur().forEach((el) => el.animate([{ opacity: 0 }, { opacity: 1 }], opts));
       // Transform only while it moves, nothing left afterwards: a transform
       // would make the panel the containing block of the case's fixed cursor.
       // The sheet and "More works" under it travel as one.
@@ -146,6 +177,7 @@ export default function CaseModal({
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      forgetGpu();
       delete html.dataset.caseModal;
       window.removeEventListener("keydown", onKey);
       overlay?.removeEventListener("click", onLink);
@@ -165,7 +197,8 @@ export default function CaseModal({
         ref={veilRef}
         aria-hidden
         className="fixed inset-0 z-[57]"
-        style={{ backgroundColor: DIM, backdropFilter: BLUR, WebkitBackdropFilter: BLUR }}
+        // (Its blur is put in once it runs, if the device can afford it.)
+        style={{ backgroundColor: DIM }}
       />
       <div
         ref={overlayRef}
@@ -176,6 +209,14 @@ export default function CaseModal({
           if (e.target === e.currentTarget) close();
         }}
       >
+        {/* On phones, the hero's gradual blur gathered under the ✕ alone
+            (not across the screen): the case scrolls by softly behind it.
+            Centred on the button (40px, 10px from the right, 12px down). */}
+        <GradualBlur
+          className="case-close-blur fixed right-0 top-0 z-[1] h-[104px] w-[132px] landscape-tablet:hidden"
+          spot="radial-gradient(circle 66px at calc(100% - 30px) 32px, #000 40%, transparent)"
+          layers={6}
+        />
         <button
           ref={buttonRef}
           type="button"
@@ -191,15 +232,18 @@ export default function CaseModal({
             <path d="M6 6L18 18M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
         </button>
+        {/* The sheet and "More works" each keep their pieces' z-index to
+            themselves (isolate), so nothing in them (seals, tags) can rise
+            over the ✕. */}
         <div
           ref={panelRef}
           tabIndex={-1}
-          className="relative mx-auto mt-[64px] w-full overflow-hidden bg-canvas outline-none landscape-tablet:mt-[40px] landscape-tablet:w-[min(1400px,calc(100%-160px))]"
+          className="relative isolate mx-auto mt-[64px] w-full overflow-hidden bg-canvas outline-none landscape-tablet:mt-[40px] landscape-tablet:w-[min(1400px,calc(100%-160px))]"
         >
           {children}
         </div>
         {after && (
-          <div ref={afterRef} className="mx-auto w-full landscape-tablet:w-[min(1400px,calc(100%-160px))]">
+          <div ref={afterRef} className="relative isolate mx-auto w-full landscape-tablet:w-[min(1400px,calc(100%-160px))]">
             {after}
           </div>
         )}

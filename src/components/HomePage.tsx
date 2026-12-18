@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Navbar from "@/components/Navbar";
 import GradualBlur from "@/components/GradualBlur";
 import DesktopCanvas from "@/components/DesktopCanvas";
@@ -15,6 +16,11 @@ import type { HomeVariant } from "@/components/homeVariants";
  * rise, and the hero's changing word swaps letter by letter in the same move
  * instead of typing (the "blur" entrance profile: globals.css + Entrance.tsx).
  * `variant` picks v1 or v2 (homeVariants.ts).
+ *
+ * Each layout and the footer sit in their own Suspense boundary: nothing in
+ * them ever suspends, but React then brings each to life (hydrates it) as a
+ * task of its own instead of the whole page in one long one that holds up
+ * the browser. The markup and what shows are the same.
  */
 export default function HomePage({ variant }: { variant: HomeVariant }) {
   return (
@@ -35,19 +41,27 @@ export default function HomePage({ variant }: { variant: HomeVariant }) {
       <GradualBlur />
 
       {/* Landscape tablets + desktop: pixel-exact 1440px Figma canvas, scaled proportionally */}
-      <DesktopCanvas variant={variant} />
+      <Suspense>
+        <DesktopCanvas variant={variant} />
+      </Suspense>
 
       {/* Portrait tablets: the desktop canvas on 2 columns (820px frame) */}
-      <TabletCanvas variant={variant} />
+      <Suspense>
+        <TabletCanvas variant={variant} />
+      </Suspense>
 
       {/* Phones: pixel-exact 360px Figma mobile canvas, scaled proportionally */}
       <main className="landscape-tablet:hidden">
-        <MobileCanvas variant={variant} />
+        <Suspense>
+          <MobileCanvas variant={variant} />
+        </Suspense>
       </main>
 
       {/* Fullscreen footer — floods in as a blue circle swelling out of the
           point where the hand-drawn line ends, once the line finishes drawing. */}
-      <FooterReveal />
+      <Suspense>
+        <FooterReveal />
+      </Suspense>
     </EntranceScope>
   );
 }

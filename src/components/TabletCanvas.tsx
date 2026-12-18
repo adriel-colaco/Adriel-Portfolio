@@ -110,12 +110,13 @@ const FIRST_ROW_CARDS = CARDS.filter((card) => card.top === 0);
 const SEE_ALL = { top: LAST_ROW_TOP + IMAGE_H + NAME_GAP + NAME_SIZE + 60, width: COL_W - 40, height: 56 };
 const CARDS_END = SHOW_SEE_ALL ? SEE_ALL.top + SEE_ALL.height : LAST_ROW_TOP + IMAGE_H + NAME_GAP + NAME_SIZE;
 
-/** A tag (square, as in the Figma); `wip` is the blue "Work in Progress" one. */
-function Tag({ label, wip = false }: { label: string; wip?: boolean }) {
+/** A tag (its shape by its place in the row: tagStyle); `wip` is the blue
+ *  "Work in Progress" one. */
+function Tag({ label, wip = false, index = 0 }: { label: string; wip?: boolean; index?: number }) {
   return (
     <span
-      className={`flex items-center justify-center font-mono leading-none ${wip ? "bg-ink text-white" : "bg-white text-ink"}`}
-      style={tagStyle(wip ? (px) => u(px * WIP_TAG_SCALE) : u, "desktop")}
+      className={`flex items-center justify-center font-mono leading-none ${wip ? "bg-ink text-white" : "bg-canvas text-ink"}`}
+      style={tagStyle(wip ? (px) => u(px * WIP_TAG_SCALE) : u, "desktop", index)}
     >
       {label}
     </span>
@@ -153,6 +154,8 @@ function ProjectCard({ card }: { card: Card }) {
               objectPosition={card.objectPosition ?? "center"}
               travel={0.67}
               zoom={!isWip(card)}
+              lead={introStep >= 0}
+              later={introStep < 0}
             />
             {card.seals && (
               <Seals
@@ -167,7 +170,7 @@ function ProjectCard({ card }: { card: Card }) {
               className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-start"
               style={tagsBoxStyle(u, "desktop")}
             >
-              {isWip(card) ? <Tag label={WIP_LABEL} wip /> : card.tags.map((tag) => <Tag key={tag} label={tag} />)}
+              {isWip(card) ? <Tag label={WIP_LABEL} wip /> : card.tags.map((tag, i) => <Tag key={tag} label={tag} index={i} />)}
             </div>
           </div>
           <p

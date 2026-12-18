@@ -2,22 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import { prefersReducedMotion } from "./parallaxTicker";
-import { markSiteLoaded } from "./siteLoaded";
+import { markSiteLoaded, markSiteOpen } from "./siteLoaded";
 import { drawHill } from "./hill";
+import { whenGpuKnown } from "./softwareGpu";
 
-// The count flows through a few soft stages instead of one linear ramp: at each
-// checkpoint the target moves ahead, and the number chases it like a critically
-// damped spring — easing in and out, never fully stopping — so it reads as a
-// smooth, slightly breathing load. Unhurried on purpose: about 3.4s to 100%,
-// with a little random jitter per load. `at` is in ms from the start.
-const CHECKPOINTS = [
-  { at: 0, to: 36 },
-  { at: 1050, to: 69 },
-  { at: 2000, to: 100 },
-];
-const OMEGA = 4.6; // spring stiffness (rad/s): lower = softer, calmer
-// The final stretch waits for the web fonts (holding near 92%), never past MAX_MS.
-const MAX_MS = 4500;
+// The count is only a picture of the load: it jumps ahead in a few random
+// strides (the wheels rolling straight to each new figure, not through every
+// number), and reaches 100 once what the first screen needs is in — the web
+// fonts and the covers right under the hero (ParallaxImage's `lead`) — or at
+// MAX_MS at the latest. Short of that it holds below HOLD_AT.
+const STEP_MS = [170, 250]; // between strides, ms (random within)
+const STRIDE = [18, 34]; // each stride, in percent (random within)
+const HOLD_AT = 88; // as far as it goes before the first screen is ready
+const MIN_MS = 700; // never at 100 sooner, however fast it loads (no flash)
+const MAX_MS = 3500;
+const OMEGA = 9; // the hairline's spring toward the count (rad/s)
 // The exit: the blue draws back up into the top's centre as the footer's hill
 // (hill.ts) run backwards, its light bands trailing over the page as it goes.
 const LIFT_MS = 2600;
@@ -28,11 +27,10 @@ const RISE = 0.35; // how far above the top edge the hill ends, in screen height
 // fill leaves the start and closes as it reaches the end, so 100% is solid.
 const FILL_FADE = 0.12;
 const FILL = "#e0e0e0";
-const LAND_MS = 450; // beat on "100%" (long enough for the wheels to settle) before the curtain goes up
+const LAND_MS = 300; // beat on "100%" (long enough for the wheels to settle) before the curtain goes up
 
 // The percentage is an odometer, like React Bits' Counter: one wheel of 0–9 per
-// place, each rolling on its own spring to floor(count / place), so the ones
-// spin with the count and the tens/hundreds click over as it passes them.
+// place, each rolling forward on its own spring to its new digit.
 // Leading zeros stay hidden until the count reaches their place.
 const PLACES = [100, 10, 1];
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -54,7 +52,21 @@ const DIGIT_SPACING = 1.5; // em
 const SIDE_BLEED = 0.15; // em
 const WIDTH_EASE = 0.25; // per-frame easing of a window's width
 const FADE = `${((WINDOW_BLEED / (1 + 2 * WINDOW_BLEED)) * 100).toFixed(1)}%`;
-const WINDOW_MASK = `linear-gradient(to bottom, transparent, #000 ${FADE}, #000 calc(100% - ${FADE}), transparent)`;
+// The fade is the loading screen's own blue laid over the window's top and
+// bottom (over a solid blue that's the same as masking the digits out, and far
+// cheaper to repaint every frame than a mask), the window clipped to its box.
+// The curtain's blue is only solid while counting: by the time it lifts the
+// wheels are at rest, clear of the fades, and the fades are taken off.
+// (Put in as the count starts, and not at all without a graphics chip, where
+// they're costly to draw the first time: softwareGpu.)
+const WINDOW_FADE = (to: "top" | "bottom"): React.CSSProperties => ({
+  position: "absolute",
+  insetInline: 0,
+  [to]: 0,
+  height: FADE,
+  background: `linear-gradient(to ${to === "top" ? "bottom" : "top"}, var(--color-ink), transparent)`,
+  pointerEvents: "none",
+});
 
 // Where digit `n` sits on a wheel at position `pos`, in em: 0 is centred in the
 // window, neighbours stack above/below, wrapping 9→0.
@@ -62,8 +74,6 @@ const wheelOffset = (n: number, pos: number) => {
   const offset = (10 + n - (pos % 10)) % 10;
   return (offset > 5 ? offset - 10 : offset) * DIGIT_SPACING;
 };
-
-const jitter = (n: number, amount: number) => n + (Math.random() * 2 - 1) * amount;
 
 /**
  * Full-screen blue loading screen: a full-width hairline that fills left→right
@@ -79,6 +89,7 @@ export default function SiteLoader() {
   const fillRef = useRef<HTMLDivElement>(null);
   const pctRef = useRef<HTMLParagraphElement>(null);
   const [gone, setGone] = useState(false);
+  const [fades, setFades] = useState(false);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -100,6 +111,8 @@ export default function SiteLoader() {
     };
     const lift = () => {
       root.dataset.state = "lifting";
+      markSiteOpen();
+      root.querySelectorAll<HTMLElement>("[data-fade]").forEach((f) => (f.style.display = "none"));
       body.style.overflow = prevOverflow;
       const hill = hillRef.current;
       const hctx = hill?.getContext("2d");
@@ -142,20 +155,33 @@ export default function SiteLoader() {
     }
 
     body.style.overflow = "hidden";
+    // (The wheels don't move in the count's first moments, so the fades are
+    // in before they're needed even when the answer takes a few frames.)
+    const forgetGpu = whenGpuKnown((soft) => !soft && setFades(true));
 
-    let fontsReady = false;
-    (document.fonts?.ready ?? Promise.resolve()).then(() => {
-      fontsReady = true;
+    // What the first screen needs: the web fonts, and the covers right under
+    // the hero in the layout that's showing — or, opening on a case, its
+    // first image (a failed one counts as in).
+    let ready = false;
+    const leads = Array.from(document.querySelectorAll<HTMLImageElement>("img[data-lead-image]")).filter(
+      (img) => img.getClientRects().length > 0,
+    );
+    const loaded = (img: HTMLImageElement) =>
+      img.complete
+        ? Promise.resolve()
+        : new Promise<void>((done) => {
+            img.addEventListener("load", () => done(), { once: true });
+            img.addEventListener("error", () => done(), { once: true });
+          });
+    Promise.all([document.fonts?.ready ?? Promise.resolve(), ...leads.map(loaded)]).then(() => {
+      ready = true;
     });
-
-    const checkpoints = CHECKPOINTS.map((c, i) => ({
-      at: i === 0 ? 0 : jitter(c.at, 70),
-      to: c.to === 100 ? 100 : Math.round(jitter(c.to, 3)),
-    }));
+    const rand = ([lo, hi]: number[]) => lo + Math.random() * (hi - lo);
 
     const wheels = PLACES.map((place) => {
       const el = pctEl.querySelector<HTMLElement>(`[data-place="${place}"]`)!;
-      return { place, el, digits: Array.from(el.querySelectorAll<HTMLElement>("[data-digit]")), x: 0, v: 0, width: 0 };
+      // `to`: where it's rolling, counted forward (its digit is to % 10).
+      return { place, el, digits: Array.from(el.querySelectorAll<HTMLElement>("[data-digit]")), x: 0, v: 0, to: 0, width: 0 };
     });
 
     // Each digit's advance width (em), measured in the real font; re-measured
@@ -179,7 +205,7 @@ export default function SiteLoader() {
     // The width a wheel's window should have right now: the shown digit's, or a
     // blend of the two passing through while it rolls; nothing while hidden.
     const windowWidth = (w: (typeof wheels)[number]) => {
-      if (w.place !== 1 && Math.floor(shown) < w.place) return 0;
+      if (w.place !== 1 && shown < w.place) return 0;
       const base = Math.floor(w.x);
       const d0 = ((base % 10) + 10) % 10;
       return digitWidths[d0] + (digitWidths[(d0 + 1) % 10] - digitWidths[d0]) * (w.x - base);
@@ -187,20 +213,36 @@ export default function SiteLoader() {
 
     const start = performance.now();
     let last = start;
-    let x = 0; // spring position (percent)
-    let v = 0; // spring velocity
-    let shown = 0;
+    let x = 0; // the hairline's position (percent), on a spring toward `shown`
+    let v = 0; // its velocity
+    let shown = 0; // the count
+    let nextStep = start + rand(STEP_MS) * 0.6;
     let landed = false;
+
+    // The count's next stride, each wheel rolling forward to its new digit.
+    const stride = (now: number) => {
+      const open = (ready && now - start >= MIN_MS) || now - start >= MAX_MS;
+      const cap = open ? 100 : HOLD_AT;
+      // Ready and well on: the last stride goes straight to 100.
+      const next = open && shown >= 50 ? 100 : Math.min(cap, Math.round(shown + rand(STRIDE)));
+      if (next <= shown) return;
+      for (const w of wheels) {
+        const from = Math.floor(shown / w.place) % 10;
+        const to = Math.floor(next / w.place) % 10;
+        w.to += (to - from + 10) % 10;
+      }
+      shown = next;
+    };
 
     const render = (settle = false) => {
       // A full-width fill slid in from the left (not scaled, so its fading tip
       // keeps its length), clipped by the track.
-      const p = shown / 100;
+      const p = Math.min(1, Math.max(0, x / 100));
       const fade = Math.max(0, Math.min(FILL_FADE, p, 1 - p));
       fill.style.transform = `translateX(${((p - 1) * 100).toFixed(3)}%)`;
       fill.style.backgroundImage = `linear-gradient(to right, ${FILL} ${((1 - fade) * 100).toFixed(2)}%, rgb(224 224 224 / 0) 100%)`;
       for (const w of wheels) {
-        w.el.style.opacity = w.place === 1 || Math.floor(shown) >= w.place ? "1" : "0";
+        w.el.style.opacity = w.place === 1 || shown >= w.place ? "1" : "0";
         const target = windowWidth(w);
         w.width = settle ? target : w.width + (target - w.width) * WIDTH_EASE;
         w.el.style.width = `${(w.width + 2 * SIDE_BLEED).toFixed(4)}em`;
@@ -211,10 +253,10 @@ export default function SiteLoader() {
     };
 
     const tick = (now: number) => {
-      const t = now - start;
-      let target = 0;
-      for (const c of checkpoints) if (t >= c.at) target = c.to;
-      if (target === 100 && !fontsReady && t < MAX_MS) target = 92;
+      if (!landed && now >= nextStep) {
+        stride(now);
+        nextStep = now + rand(STEP_MS);
+      }
 
       // Integrate in small sub-steps (stable even when frames arrive late, e.g.
       // in a background tab — it simply catches up).
@@ -222,28 +264,26 @@ export default function SiteLoader() {
       last = now;
       while (dt > 0) {
         const h = Math.min(dt, 1 / 120);
-        if (!landed) {
-          v += (OMEGA * OMEGA * (target - x) - 2 * OMEGA * v) * h;
-          x += v * h;
-          shown = Math.min(100, Math.max(shown, x)); // never goes backwards
-        }
+        v += (OMEGA * OMEGA * (shown - x) - 2 * OMEGA * v) * h;
+        x += v * h;
         for (const w of wheels) {
-          w.v += (WHEEL_K * (Math.floor(shown / w.place) - w.x) - WHEEL_C * w.v) * h;
+          w.v += (WHEEL_K * (w.to - w.x) - WHEEL_C * w.v) * h;
           w.x += w.v * h;
         }
         dt -= h;
       }
 
-      if (!landed && target === 100 && shown >= 99.6) {
+      // At 100, the bar all but full and the wheels set on "100": a beat, then up.
+      if (!landed && shown === 100 && x >= 97 && wheels.every((w) => Math.abs(w.to - w.x) < 0.02)) {
         landed = true;
-        shown = 100;
+        x = 100;
         removeTimer = window.setTimeout(lift, LAND_MS);
       }
 
       // Once landed, keep rolling until every wheel has settled on its digit.
-      const settled = wheels.every((w) => Math.abs(Math.floor(shown / w.place) - w.x) < 0.001 && Math.abs(w.v) < 0.01);
+      const settled = wheels.every((w) => Math.abs(w.to - w.x) < 0.001 && Math.abs(w.v) < 0.01);
       if (landed && settled) {
-        for (const w of wheels) w.x = Math.floor(shown / w.place);
+        for (const w of wheels) w.x = w.to;
         render(true);
         return;
       }
@@ -253,6 +293,7 @@ export default function SiteLoader() {
     raf = requestAnimationFrame(tick);
 
     return () => {
+      forgetGpu();
       cancelAnimationFrame(raf);
       window.clearTimeout(removeTimer);
       body.style.overflow = prevOverflow;
@@ -301,7 +342,7 @@ export default function SiteLoader() {
         className="absolute right-5 top-[calc(50%+32px)] font-serif text-[88px] leading-none [text-box-edge:cap_alphabetic] [text-box-trim:trim-both] landscape-tablet:static landscape-tablet:self-end landscape-tablet:pr-[max(20px,3.5vw)] landscape-tablet:text-[max(48px,6.4vw)]"
         style={{ color: "#e0e0e0" }}
       >
-        {/* One masked window per place; the hidden "0" gives it the width
+        {/* One clipped window per place (fading at top and bottom); the hidden "0" gives it the width
             and baseline of a digit, and the wheel's digits slide inside it.
             The window's bleed is padding cancelled by negative margin, so the
             line box — and the number's position — stay exactly as before. */}
@@ -316,8 +357,7 @@ export default function SiteLoader() {
               marginBlock: `-${WINDOW_BLEED}em`,
               paddingInline: `${SIDE_BLEED}em`,
               marginInline: `-${SIDE_BLEED}em`,
-              maskImage: WINDOW_MASK,
-              WebkitMaskImage: WINDOW_MASK,
+              clipPath: "inset(0)",
             }}
           >
             <span className="invisible">0</span>
@@ -331,6 +371,8 @@ export default function SiteLoader() {
                 {n}
               </span>
             ))}
+            {fades && <span data-fade style={WINDOW_FADE("top")} />}
+            {fades && <span data-fade style={WINDOW_FADE("bottom")} />}
           </span>
         ))}
         %

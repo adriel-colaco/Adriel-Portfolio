@@ -302,6 +302,10 @@ export default function Navbar({ entranceDelay }: { entranceDelay?: number } = {
                 <img
                   src="/figma/nav-logo.svg"
                   alt="Adriel Colaço"
+                  // Its intrinsic size (the CSS sets the drawn one), so its
+                  // box is right before the file arrives.
+                  width={222}
+                  height={44}
                   // A little smaller on phones (and smaller still on the
                   // narrowest), leaving room for the language switch beside it.
                   className="h-[31px] w-auto shrink-0 max-[369px]:h-[29px] landscape-tablet:h-[37px] portrait-tablet:h-11"

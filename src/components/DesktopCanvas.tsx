@@ -119,12 +119,13 @@ const COLUMN_WIDTH = 335;
 const LAST_LARGE_CARD = CARDS.reduce((last, card) => (card.width > COLUMN_WIDTH && card.top >= last.top ? card : last));
 const SEE_ALL = { left: 1105, width: 295, height: 56 };
 
-/** A tag (square, as in the Figma); `wip` is the blue "Work in Progress" one. */
-function Tag({ label, wip = false }: { label: string; wip?: boolean }) {
+/** A tag (its shape by its place in the row: tagStyle); `wip` is the blue
+ *  "Work in Progress" one. */
+function Tag({ label, wip = false, index = 0 }: { label: string; wip?: boolean; index?: number }) {
   return (
     <span
-      className={`flex items-center justify-center font-mono leading-none ${wip ? "bg-ink text-white" : "bg-white text-ink"}`}
-      style={tagStyle(wip ? (px) => u(px * WIP_TAG_SCALE) : u, "desktop")}
+      className={`flex items-center justify-center font-mono leading-none ${wip ? "bg-ink text-white" : "bg-canvas text-ink"}`}
+      style={tagStyle(wip ? (px) => u(px * WIP_TAG_SCALE) : u, "desktop", index)}
     >
       {label}
     </span>
@@ -163,6 +164,8 @@ function ProjectCard({ card, children }: { card: Card; children?: ReactNode }) {
               objectPosition={card.objectPosition ?? "center"}
               travel={card.imageHeight >= 600 ? 0.56 : 0.9}
               zoom={!isWip(card)}
+              lead={introStep >= 0}
+              later={introStep < 0}
             />
             {/* A first-row card's seals drop in once the card is well on its way. */}
             {card.seals && (
@@ -180,7 +183,7 @@ function ProjectCard({ card, children }: { card: Card; children?: ReactNode }) {
               className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-start"
               style={tagsBoxStyle(u, "desktop")}
             >
-              {isWip(card) ? <Tag label={WIP_LABEL} wip /> : card.tags.map((tag) => <Tag key={tag} label={tag} />)}
+              {isWip(card) ? <Tag label={WIP_LABEL} wip /> : card.tags.map((tag, i) => <Tag key={tag} label={tag} index={i} />)}
             </div>
           </div>
           <p

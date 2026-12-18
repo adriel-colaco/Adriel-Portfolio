@@ -41,8 +41,8 @@ export const PROJECTS: Project[] = [
   { name: "Remapp", image: "/projects/remapp-cover-v4.webp", tags: ["3D", "Illustration"], href: "/cases/remapp" },
 ];
 
-// A card's tags: small mono labels on white pills — kept quiet so they read as
-// labels, not buttons. One set per canvas (design px on the 1440 desktop frame
+// A card's tags: small mono labels on the page's own off-white — kept quiet so
+// they read as labels, not buttons. One set per canvas (design px on the 1440 desktop frame
 // and the 360 mobile one): label size, pill padding [inline, block], the gap
 // between pills, the box's inset from the image's corner, and the width they
 // wrap within (inset included), as Figma's "Tags container" does — short pairs
@@ -57,10 +57,27 @@ export type TagsVariant = keyof typeof TAGS;
 
 type Unit = (px: number) => string;
 
-/** A tag pill's style (pair it with the pill classes). */
-export function tagStyle(unit: Unit, variant: TagsVariant): CSSProperties {
+/**
+ * A tag's style (pair it with the tag classes). Its shape follows its place in
+ * the row, in turn: the 1st square, the 2nd fully round, the 3rd with pointed
+ * ends (an arrow-like label), then again. The pointed one gets a little more
+ * room at the sides so its label stays clear of the points.
+ */
+export function tagStyle(unit: Unit, variant: TagsVariant, index = 0): CSSProperties {
   const { size, pad } = TAGS[variant];
-  return { paddingInline: unit(pad[0]), paddingBlock: unit(pad[1]), fontSize: unit(size), letterSpacing: "-0.03em" };
+  const base: CSSProperties = { paddingBlock: unit(pad[1]), fontSize: unit(size), letterSpacing: "-0.03em" };
+  const shape = index % 3;
+  if (shape === 1) return { ...base, paddingInline: unit(pad[0]), borderRadius: "9999px" };
+  if (shape === 2) {
+    const point = (size + 2 * pad[1]) / 2; // as deep as half the tag's height: a right-angled tip
+    const p = unit(point);
+    return {
+      ...base,
+      paddingInline: unit(pad[0] + point * 0.6),
+      clipPath: `polygon(${p} 0, calc(100% - ${p}) 0, 100% 50%, calc(100% - ${p}) 100%, ${p} 100%, 0 50%)`,
+    };
+  }
+  return { ...base, paddingInline: unit(pad[0]) };
 }
 
 /** The tags box's style: pinned to the image's bottom-left, wrapping in rows. */

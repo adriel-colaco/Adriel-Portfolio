@@ -17,9 +17,10 @@ import { EMAIL_URL, WHATSAPP_URL, externalProps } from "./contact";
 // before the circle starts, so the line's own eased draw visibly settles at its
 // end first — the fill then clearly follows it rather than overlapping.
 const START_DELAY = 0.12;
-// The hill (the blur profile) instead starts this far (in viewport heights)
-// before the line's done, so it's swelling all through the footer's way up.
-const SOFT_LEAD = 0.2;
+// The hill (the blur profile) starts right as the line's done — never before:
+// the line arrives at the footer's top, and the blue grows out of its tip. It
+// still ends where it always did (the page's end), so it has the footer's whole
+// way up from there.
 // The fill must finish before the page can't scroll any further. The footer is
 // the last, full-height block, so at the very bottom its top sits at y=0; we
 // complete the animation while its top is still this fraction of a viewport
@@ -110,7 +111,14 @@ export default function FooterReveal() {
     const drawBell = (raw: number, W: number, H: number) => {
       if (!bell || !ctx) return;
       drawHill(bell, ctx, Math.pow(raw * HOLD, 0.8), W, H);
-      if (maskCanvas) maskByHill(el, bell, maskCanvas, parseFloat(bell.style.opacity || "1"));
+      if (!maskCanvas) return;
+      // No hill yet: the pieces are simply hidden, without reading the
+      // (empty) canvas back into an image, which is slow on some devices.
+      if (raw <= 0) {
+        el.style.maskImage = el.style.webkitMaskImage = "linear-gradient(transparent, transparent)";
+        return;
+      }
+      maskByHill(el, bell, maskCanvas, parseFloat(bell.style.opacity || "1"));
     };
 
     // Hard-edged circle by default; the bell on the blur profile.
@@ -182,9 +190,9 @@ export default function FooterReveal() {
         const span = line.getBoundingClientRect().height * LINE_SPAN_FACTOR;
         const footerTopAtLineDone =
           QUOTE_START * vh - QUOTE_SPAN * vh - span + gap;
-        // The hill starts with the line's last stretch (it grows out of its
-        // tip as the tip arrives); the circle waits for the line to settle.
-        startTop = footerTopAtLineDone + (soft ? SOFT_LEAD : -START_DELAY) * vh;
+        // The hill starts as the line's tip arrives (it grows out of it); the
+        // circle waits a little longer, for the line to settle.
+        startTop = footerTopAtLineDone - (soft ? 0 : START_DELAY) * vh;
       }
 
       // Progress runs from the start to a little before the bottom, both
@@ -200,10 +208,13 @@ export default function FooterReveal() {
       const lineDrawn = line ? parseFloat(line.dataset.drawn ?? "1") : 1;
       // Eased off over the line's last stretch rather than cut to nothing
       // (a cut made the reveal blink out and pop back as the line wavered).
-      // Not once the line's end (the footer's top) is past the middle of the
-      // screen, though: scrolled there quickly, the line may never finish.
-      const lineGone = line ? line.getBoundingClientRect().bottom < vh * 0.5 : true;
-      if (!lineGone) target *= smooth(soft ? 0.7 : 0.85, 1, lineDrawn);
+      // The hill holds until the tip has all but arrived: nothing of it may
+      // show while the line is still on its way. Not once the line's end (the
+      // footer's top) is well up the screen, though (for the hill: off it):
+      // scrolled there quickly, the line may never finish.
+      const lineBottom = line ? line.getBoundingClientRect().bottom : -Infinity;
+      const lineGone = lineBottom < (soft ? 0 : vh * 0.5);
+      if (!lineGone) target *= smooth(soft ? 0.985 : 0.85, 1, lineDrawn);
 
       latest = { target, W, H };
       if (!raf) {

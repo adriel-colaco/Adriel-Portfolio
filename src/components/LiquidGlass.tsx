@@ -41,16 +41,35 @@ function edgeFactor(depth: number) {
 function sdRoundRect(x: number, y: number, w: number, h: number, r: number) {
   const qx = Math.abs(x) - w / 2 + r;
   const qy = Math.abs(y) - h / 2 + r;
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+  // (Plain square roots, not Math.hypot: this runs several times per pixel,
+  // and hypot is many times slower.)
+  const ox = Math.max(qx, 0);
+  const oy = Math.max(qy, 0);
+  return Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
 /** The displacement map for a `w`×`h` pill with corner radius `r`: R and G
  *  hold the x/y sampling offset (0.5 = none), as a PNG data URL. */
+const maps = new Map<string, string>(); // by size and radius: the pills keep to a few
+
 function displacementMap(w: number, h: number, r: number) {
+  const key = `${w}x${h}x${r}`;
+  const made = maps.get(key);
+  if (made !== undefined) return made;
+  const url = drawDisplacementMap(w, h, r);
+  if (maps.size > 24) maps.clear();
+  maps.set(key, url);
+  return url;
+}
+
+function drawDisplacementMap(w: number, h: number, r: number) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext("2d");
+  // Kept in memory rather than on the GPU (willReadFrequently): it's only
+  // written to and read straight back, and reading back from the GPU waits
+  // on whatever it's busy with.
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return "";
   const img = ctx.createImageData(w, h);
   const sd = (x: number, y: number) => sdRoundRect(x - w / 2, y - h / 2, w, h, r);
@@ -66,7 +85,7 @@ function displacementMap(w: number, h: number, r: number) {
         // Outward normal from the distance field's gradient.
         const nx = sd(px + 0.5, py) - sd(px - 0.5, py);
         const ny = sd(px, py + 0.5) - sd(px, py - 0.5);
-        const len = Math.hypot(nx, ny) || 1;
+        const len = Math.sqrt(nx * nx + ny * ny) || 1;
         // Sample from further in, against the normal.
         dx = (-nx / len) * f * DISTANCE;
         dy = (-ny / len) * f * DISTANCE;

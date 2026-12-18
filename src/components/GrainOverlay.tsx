@@ -2,6 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { prefersReducedMotion } from "./parallaxTicker";
+import { loaderCovers } from "./siteLoaded";
+import { whenLinked } from "./whenLinked";
+import { onFirstInput, whenGpuKnown } from "./softwareGpu";
 
 /**
  * The film grain of 21st.dev's "Lilac Dusk Canopy", lifted out of its shader
@@ -31,74 +34,94 @@ export default function GrainOverlay() {
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const gl = canvas.getContext("webgl", {
-      alpha: true,
-      premultipliedAlpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      powerPreference: "low-power",
-    });
-    if (!gl) return;
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      return s;
-    };
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
-    gl.useProgram(prog);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const pos = gl.getAttribLocation(prog, "a_pos");
-    gl.enableVertexAttribArray(pos);
-    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform1f(gl.getUniformLocation(prog, "u_grain"), GRAIN);
-    const uSeed = gl.getUniformLocation(prog, "u_seed");
+    let soft = false;
+    const start = () => {
+      const gl = canvas.getContext("webgl", {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: "low-power",
+      });
+      if (!gl) return;
+      const compile = (type: number, src: string) => {
+        const s = gl.createShader(type)!;
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      };
+      const prog = gl.createProgram()!;
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(prog);
+      // The rest once the shader is built, without waiting on it (whenLinked).
+      const setup = (): (() => void) | undefined => {
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+        gl.useProgram(prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+        const pos = gl.getAttribLocation(prog, "a_pos");
+        gl.enableVertexAttribArray(pos);
+        gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+        gl.uniform1f(gl.getUniformLocation(prog, "u_grain"), GRAIN);
+        const uSeed = gl.getUniformLocation(prog, "u_seed");
 
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-      const w = Math.round(window.innerWidth * dpr);
-      const h = Math.round(window.innerHeight * dpr);
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-    };
-    let seed = 0;
-    const draw = () => {
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.uniform1f(uSeed, (seed % 97) + 0.5);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    };
-    resize();
-    draw();
-    const onResize = () => {
-      resize();
-      draw();
-    };
-    window.addEventListener("resize", onResize);
-    if (prefersReducedMotion()) return () => window.removeEventListener("resize", onResize);
-
-    let raf = 0;
-    let last = 0;
-    const frame = (now: number) => {
-      if (now - last >= 1000 / FPS) {
-        last = now;
-        seed++;
+        const resize = () => {
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+          const w = Math.round(window.innerWidth * dpr);
+          const h = Math.round(window.innerHeight * dpr);
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+        };
+        let seed = 0;
+        const draw = () => {
+          gl.viewport(0, 0, canvas.width, canvas.height);
+          gl.uniform1f(uSeed, (seed % 97) + 0.5);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        };
+        resize();
         draw();
-      }
-      raf = requestAnimationFrame(frame);
+        const onResize = () => {
+          resize();
+          draw();
+        };
+        window.addEventListener("resize", onResize);
+        // Still under reduced motion, and without a graphics chip (softwareGpu).
+        if (prefersReducedMotion() || soft) return () => window.removeEventListener("resize", onResize);
+
+        let raf = 0;
+        let last = 0;
+        const frame = (now: number) => {
+          // (Under the loading screen while it covers the page: nothing to show.)
+          if (now - last >= 1000 / FPS && !loaderCovers()) {
+            last = now;
+            seed++;
+            draw();
+          }
+          raf = requestAnimationFrame(frame);
+        };
+        raf = requestAnimationFrame(frame);
+        return () => {
+          cancelAnimationFrame(raf);
+          window.removeEventListener("resize", onResize);
+          gl.getExtension("WEBGL_lose_context")?.loseContext();
+        };
+      };
+      return whenLinked(gl, prog, setup);
     };
-    raf = requestAnimationFrame(frame);
+    // Without a graphics chip, only once the visitor does something
+    // (onFirstInput): building the shader there holds the page up.
+    let stop: (() => void) | undefined;
+    const forget = whenGpuKnown((s) => {
+      soft = s;
+      stop = s ? onFirstInput(start) : start();
+    });
     return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", onResize);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      forget();
+      stop?.();
     };
   }, []);
 

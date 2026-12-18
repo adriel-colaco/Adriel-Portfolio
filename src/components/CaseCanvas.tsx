@@ -1,10 +1,11 @@
-import Image from "next/image";
+import Image, { getImageProps } from "next/image";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import ArrowIcon from "./ArrowIcon";
 import HeroCTA from "./HeroCTA";
 import ItalicI from "./ItalicI";
 import ParallaxImage from "./ParallaxImage";
+import CaseLeadPreload from "./CaseLeadPreload";
 import ProjectCursor from "./ProjectCursor";
 import Reveal from "./Reveal";
 import Seals from "./Seals";
@@ -119,11 +120,11 @@ const reachStrokes = (unit: (px: number) => string): CSSProperties => ({
 const rowPad = (unit: (px: number) => string, pad: number) => `calc(${unit(pad + INSET)} - ${GRID_STROKE / 2}px)`;
 
 // The home's tags (projects.ts), on the same canvas scale.
-function Tag({ label, unit, variant }: { label: string; unit: (px: number) => string; variant: TagsVariant }) {
+function Tag({ label, unit, variant, index }: { label: string; unit: (px: number) => string; variant: TagsVariant; index: number }) {
   return (
     <span
-      className="flex items-center justify-center bg-white font-mono leading-none text-ink"
-      style={tagStyle(unit, variant)}
+      className="flex items-center justify-center bg-canvas font-mono leading-none text-ink"
+      style={tagStyle(unit, variant, index)}
     >
       {label}
     </span>
@@ -157,8 +158,8 @@ function WorkCard({
           className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-start"
           style={tagsBoxStyle(unit, variant)}
         >
-          {project.tags.map((tag) => (
-            <Tag key={tag} label={tag} unit={unit} variant={variant} />
+          {project.tags.map((tag, i) => (
+            <Tag key={tag} label={tag} unit={unit} variant={variant} index={i} />
           ))}
         </div>
       </div>
@@ -172,7 +173,37 @@ function WorkCard({
 /** A block's content: an image, or a Vimeo video playing as a silent
  *  background loop (the player's background mode: autoplay, loop, muted, no
  *  controls; `dnt` so it sets no tracking cookies). */
-function BlockMedia({ block, sizes }: { block: CaseBlock; sizes: string }) {
+// Which layout is showing (the canvases' breakpoints, globals.css): the
+// desktop one, the portrait tablet's, or the phone's.
+const MEDIA = {
+  desktop: "(orientation: landscape) and (min-height: 500px)",
+  tablet: "(orientation: portrait) and (min-width: 700px)",
+  mobile: "(orientation: portrait) and (max-width: 699.98px), (orientation: landscape) and (max-height: 499.98px)",
+};
+
+// The page's first image is what it's judged by (its largest paint), but it's
+// lazy (see BlockMedia): it's fetched up front instead, at high priority, by a
+// preload for the layouts it leads (CaseLeadPreload) — the same files the
+// image then asks for, so nothing is fetched twice. Layouts that size it alike
+// share one preload.
+function leadPreloads(data: Case) {
+  const row = data.rows[0];
+  const block = row?.images[0];
+  if (!block || "vimeo" in block) return [];
+  const n = row.images.length;
+  const bySizes = new Map<string, string[]>();
+  const add = (sizes: string, media: string) => bySizes.set(sizes, [...(bySizes.get(sizes) ?? []), media]);
+  add(`${Math.round((BLEED_W / n / 1440) * 100)}vw`, MEDIA.desktop);
+  add(`${Math.round(100 / n)}vw`, MEDIA.tablet);
+  add("100vw", MEDIA.mobile);
+  return [...bySizes].map(([sizes, media]) => {
+    const { props } = getImageProps({ src: block.src, alt: block.alt, fill: true, sizes });
+    return { href: props.src, srcSet: props.srcSet ?? "", sizes: props.sizes ?? sizes, media: media.join(", ") };
+  });
+}
+
+/** `lead`: the case's first image, which the loading screen waits for. */
+function BlockMedia({ block, sizes, lead = false }: { block: CaseBlock; sizes: string; lead?: boolean }) {
   if ("vimeo" in block) {
     return (
       <iframe
@@ -202,6 +233,7 @@ function BlockMedia({ block, sizes }: { block: CaseBlock; sizes: string }) {
       // in a hidden one would still download. A lazy one in the visible
       // layout's first row is in view, so it loads straight away anyway.
       loading="lazy"
+      data-lead-image={lead ? "" : undefined}
       className="object-cover"
       style={{ objectPosition }}
     />
@@ -305,7 +337,7 @@ function CaseDesktop({ data, more = true, imageFirst = false }: { data: Case; mo
               {row.images.map((block, i) => (
                 <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative h-full overflow-hidden" style={{ width: u(cellW), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
                   <Inset pad={isPadded(row) ? u(PAD_DESKTOP) : undefined}>
-                    <BlockMedia block={block} sizes={`${Math.round((cellW / 1440) * 100)}vw`} />
+                    <BlockMedia block={block} sizes={`${Math.round((cellW / 1440) * 100)}vw`} lead={r === 0 && i === 0} />
                   </Inset>
                 </Block>
               ))}
@@ -419,7 +451,7 @@ function CaseTablet({ data, more = true, imageFirst = false }: { data: Case; mor
               {row.images.map((block, i) => (
                 <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative h-full overflow-hidden" style={{ width: ut(cellW), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
                   <Inset pad={isPadded(row) ? ut(PAD_TABLET) : undefined}>
-                    <BlockMedia block={block} sizes={`${Math.round((cellW / 820) * 100)}vw`} />
+                    <BlockMedia block={block} sizes={`${Math.round((cellW / 820) * 100)}vw`} lead={r === 0 && i === 0} />
                   </Inset>
                 </Block>
               ))}
@@ -511,7 +543,7 @@ function CaseMobile({ data, more = true, imageFirst = false }: { data: Case; mor
           return row.images.map((block, i) => (
             <Block key={blockKey(block)} first={r === 0 && i === 0} className="relative w-full overflow-hidden" style={{ height: um(height), backgroundColor: isPadded(row) ? "#fff" : BLOCK_BG }}>
               <Inset pad={isPadded(row) ? um(PAD_MOBILE) : undefined}>
-                <BlockMedia block={block} sizes="100vw" />
+                <BlockMedia block={block} sizes="100vw" lead={r === 0 && i === 0} />
               </Inset>
             </Block>
           ));
@@ -708,8 +740,8 @@ function SheetWork({ project, frame }: { project: Project; frame: { width: numbe
         {project.seals && <Seals seals={project.seals} unit={px} width={28} textSize={13.7} />}
         {/* Its tags on the image, as on the home's cards. */}
         <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-start" style={tagsBoxStyle(px, "desktop")}>
-          {project.tags.map((tag) => (
-            <Tag key={tag} label={tag} unit={px} variant="desktop" />
+          {project.tags.map((tag, i) => (
+            <Tag key={tag} label={tag} unit={px} variant="desktop" index={i} />
           ))}
         </div>
       </div>
@@ -728,7 +760,7 @@ export function CaseMoreWorks({ data }: { data: Case }) {
   const works = moreWorksOf(data);
   if (!works.length) return null;
   return (
-    <section className="px-[10px] pb-[64px] pt-[48px] landscape-tablet:px-0 landscape-tablet:pb-[96px] landscape-tablet:pt-[72px]">
+    <section className="px-[10px] pb-[calc(48px+env(safe-area-inset-bottom))] pt-[48px] landscape-tablet:px-0 landscape-tablet:pb-[48px] landscape-tablet:pt-[72px]">
       <div className="flex items-center justify-between gap-[16px] border-b border-white/15 pb-[20px]">
         <h2 className="font-serif text-[36px] font-normal leading-none text-white landscape-tablet:text-[48px]">
           More works
@@ -759,6 +791,7 @@ export function CaseMoreWorks({ data }: { data: Case }) {
 export default function CaseCanvas({ data, more = true, imageFirst = false }: { data: Case; more?: boolean; imageFirst?: boolean }) {
   return (
     <>
+      <CaseLeadPreload images={leadPreloads(data)} />
       <CaseDesktop data={data} more={more} imageFirst={imageFirst} />
       <CaseTablet data={data} more={more} imageFirst={imageFirst} />
       <CaseMobile data={data} more={more} imageFirst={imageFirst} />

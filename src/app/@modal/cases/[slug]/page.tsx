@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import CaseCanvas, { CaseMoreWorks } from "@/components/CaseCanvas";
 import CaseModal from "@/components/CaseModal";
@@ -22,14 +23,19 @@ export default async function CaseModalPage(props: PageProps<"/cases/[slug]">) {
   return (
     <CaseModal
       after={
-        <EntranceScope profile="blur">
-          <CaseMoreWorks data={data} />
-        </EntranceScope>
+        <Suspense>
+          <EntranceScope profile="blur">
+            <CaseMoreWorks data={data} />
+          </EntranceScope>
+        </Suspense>
       }
     >
-      <EntranceScope profile="blur">
-        <CaseCanvas data={data} more={false} imageFirst />
-      </EntranceScope>
+      {/* (Suspense: hydrated as tasks of their own, see HomePage.) */}
+      <Suspense>
+        <EntranceScope profile="blur">
+          <CaseCanvas data={data} more={false} imageFirst />
+        </EntranceScope>
+      </Suspense>
     </CaseModal>
   );
 }

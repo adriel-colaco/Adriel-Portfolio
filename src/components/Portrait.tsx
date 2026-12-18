@@ -60,6 +60,11 @@ export default function Portrait({ className, style }: { className?: string; sty
           ref={imgRef}
           src="/figma/adriel-bw.webp"
           alt="Adriel Colaço"
+          width={640}
+          height={640}
+          // Further down the page (and in every layout, two of them hidden).
+          loading="lazy"
+          decoding="async"
           className="h-full w-full origin-top object-cover"
           style={{ transform: `scale(${1 + ZOOM})` }}
         />

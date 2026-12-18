@@ -1,9 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { subscribe, prefersReducedMotion, LERP } from "./parallaxTicker";
 import { coverAspect } from "./projects";
+import { onSiteOpen } from "./siteLoaded";
 
 // Zoom that creates the drift head-room (9% each side). It spends the cover's
 // resolution, which `coverSizes` makes up for by asking for a bigger file.
@@ -36,6 +37,16 @@ type ParallaxImageProps = {
   travel?: number;
   /** Zooms in on hover; off for a work-in-progress card, which links nowhere. */
   zoom?: boolean;
+  /**
+   * In the first screen (the cards right under the hero): fetched first, and
+   * the loading screen waits for it (SiteLoader).
+   */
+  lead?: boolean;
+  /**
+   * Further down the page: not fetched until the page has opened (the loading
+   * screen lifting), so it doesn't compete with the first screen's.
+   */
+  later?: boolean;
 };
 
 /**
@@ -54,8 +65,12 @@ export default function ParallaxImage({
   objectPosition = "center",
   travel = 0.9,
   zoom = true,
+  lead = false,
+  later = false,
 }: ParallaxImageProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(!later);
+  useEffect(() => (later ? onSiteOpen(() => setOpen(true)) : undefined), [later]);
 
   useEffect(() => {
     const wrap = ref.current;
@@ -88,15 +103,22 @@ export default function ParallaxImage({
       className="absolute inset-0 will-change-transform"
       style={{ transform: `scale(${SCALE})` }}
     >
+      {open && (
       <Image
         src={src}
         alt={alt}
         fill
         sizes={coverSizes(src, frame)}
         quality={COVER_QUALITY}
+        // (Still lazy: all three layouts are in the page and two are hidden,
+        // and an eager image would download in those too. In view, a lazy one
+        // loads straight away anyway.)
+        fetchPriority={lead ? "high" : undefined}
+        data-lead-image={lead ? "" : undefined}
         className={zoom ? "object-cover transition-transform duration-(--dur-ui) ease-(--ease-ui) group-hover:scale-[1.06]" : "object-cover"}
         style={{ objectPosition }}
       />
+      )}
     </div>
   );
 }

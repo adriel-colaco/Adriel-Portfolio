@@ -91,12 +91,13 @@ const CARDS = ALL_CARDS.filter(isShown);
 const LAST_CARD_END = Math.max(...CARDS.map((card) => card.y + card.imageHeight)) + 12 + 32;
 const CARDS_END = (SHOW_SEE_ALL ? SEE_ALL_TOP + SEE_ALL_HEIGHT : LAST_CARD_END) + 100;
 
-/** A tag (square, as in the Figma); `wip` is the blue "Work in Progress" one. */
-function Tag({ label, wip = false }: { label: string; wip?: boolean }) {
+/** A tag (its shape by its place in the row: tagStyle); `wip` is the blue
+ *  "Work in Progress" one. */
+function Tag({ label, wip = false, index = 0 }: { label: string; wip?: boolean; index?: number }) {
   return (
     <span
-      className={`flex items-center justify-center font-mono leading-none ${wip ? "bg-ink text-white" : "bg-white text-ink"}`}
-      style={tagStyle(wip ? (px) => u(px * WIP_TAG_SCALE) : u, "mobile")}
+      className={`flex items-center justify-center font-mono leading-none ${wip ? "bg-ink text-white" : "bg-canvas text-ink"}`}
+      style={tagStyle(wip ? (px) => u(px * WIP_TAG_SCALE) : u, "mobile", index)}
     >
       {label}
     </span>
@@ -140,6 +141,8 @@ function ProjectCard({ card, entrance }: { card: MCard; entrance: boolean }) {
             objectPosition={card.objectPosition ?? "center"}
             travel={card.imageHeight >= 300 ? 0.67 : 0.9}
             zoom={!isWip(card)}
+            lead={entrance}
+            later={!entrance}
           />
           {/* The seals drop in as the card scrolls into view (the frame-sized
               Reveal is what's observed; the ribbons move inside it). */}
@@ -154,7 +157,7 @@ function ProjectCard({ card, entrance }: { card: MCard; entrance: boolean }) {
             className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-start"
             style={tagsBoxStyle(u, "mobile")}
           >
-            {isWip(card) ? <Tag label={WIP_LABEL} wip /> : card.tags.map((tag) => <Tag key={tag} label={tag} />)}
+            {isWip(card) ? <Tag label={WIP_LABEL} wip /> : card.tags.map((tag, i) => <Tag key={tag} label={tag} index={i} />)}
           </div>
         </div>
         <p className="font-serif leading-none text-ink" style={{ fontSize: u(32) }}>

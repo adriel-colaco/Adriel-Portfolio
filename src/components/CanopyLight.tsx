@@ -2,6 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { prefersReducedMotion } from "./parallaxTicker";
+import { loaderCovers } from "./siteLoaded";
+import { whenLinked } from "./whenLinked";
+import { onFirstInput, whenGpuKnown } from "./softwareGpu";
 
 /**
  * Sunlight falling through leaves onto a wall (komorebi), fixed behind the
@@ -151,6 +154,85 @@ const toWall = (x: number, y: number, w: number, h: number) => {
   return [((x - 0.5) * w) / m, ((y - 0.5) * h) / m] as const;
 };
 
+// What draws the shader: here on the page, or (see workerRenderer) in a
+// worker. Uniforms by name (1–3 floats), then a frame at a canvas size.
+type Renderer = {
+  u: (name: string, ...v: number[]) => void;
+  draw: (w: number, h: number) => void;
+  dispose: () => void;
+};
+
+function mainRenderer(gl: WebGLRenderingContext, prog: WebGLProgram, canvas: HTMLCanvasElement): Renderer {
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const pos = gl.getAttribLocation(prog, "a_pos");
+  gl.enableVertexAttribArray(pos);
+  gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+  const locs = new Map<string, WebGLUniformLocation | null>();
+  const loc = (n: string) => {
+    if (!locs.has(n)) locs.set(n, gl.getUniformLocation(prog, n));
+    return locs.get(n)!;
+  };
+  return {
+    u: (n, ...v) => {
+      if (v.length === 1) gl.uniform1f(loc(n), v[0]);
+      else if (v.length === 2) gl.uniform2f(loc(n), v[0], v[1]);
+      else gl.uniform3f(loc(n), v[0], v[1], v[2]);
+    },
+    draw: (w, h) => {
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, w, h);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    dispose: () => gl.getExtension("WEBGL_lose_context")?.loseContext(),
+  };
+}
+
+// The same drawing in a worker, on the canvas handed over to it: without a
+// graphics chip (softwareGpu) building the shader and drawing a frame keep the
+// thread busy for seconds, and there it's a worker's, not the page's.
+const WORKER_SRC = `let gl,prog,canvas;const locs={};
+onmessage=(e)=>{const d=e.data;
+  if(d.canvas){canvas=d.canvas;gl=canvas.getContext("webgl",{antialias:false,alpha:false,depth:false,stencil:false});if(!gl)return;
+    const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x};
+    prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,d.vert));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,d.frag));gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){gl=null;return}
+    gl.useProgram(prog);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+    const p=gl.getAttribLocation(prog,"a_pos");gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,0,0);return}
+  if(!gl)return;
+  for(const [n,v] of d.ops){if(!(n in locs))locs[n]=gl.getUniformLocation(prog,n);gl["uniform"+v.length+"f"](locs[n],...v)}
+  if(canvas.width!==d.w||canvas.height!==d.h){canvas.width=d.w;canvas.height=d.h}
+  gl.viewport(0,0,d.w,d.h);gl.drawArrays(gl.TRIANGLES,0,3)};`;
+// A canvas can be handed over only once: its worker is kept with it.
+const workers = new WeakMap<HTMLCanvasElement, Worker>();
+
+function workerRenderer(canvas: HTMLCanvasElement): Renderer | null {
+  let worker = workers.get(canvas);
+  if (!worker) {
+    if (!("transferControlToOffscreen" in canvas) || typeof Worker === "undefined") return null;
+    const off = canvas.transferControlToOffscreen();
+    worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" })));
+    worker.postMessage({ canvas: off, vert: VERT, frag: FRAG }, [off]);
+    workers.set(canvas, worker);
+  }
+  const w = worker;
+  let ops: [string, number[]][] = [];
+  return {
+    u: (n, ...v) => {
+      ops.push([n, v]);
+    },
+    draw: (cw, ch) => {
+      w.postMessage({ ops, w: cw, h: ch });
+      ops = [];
+    },
+    dispose: () => {},
+  };
+}
+
 export default function CanopyLight({ className, style }: { className?: string; style?: React.CSSProperties }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const linesRef = useRef<HTMLDivElement>(null);
@@ -158,197 +240,210 @@ export default function CanopyLight({ className, style }: { className?: string; 
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const gl = canvas.getContext("webgl", { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "low-power" });
-    if (!gl) return;
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
-      return s;
-    };
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
-    gl.useProgram(prog);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const pos = gl.getAttribLocation(prog, "a_pos");
-    gl.enableVertexAttribArray(pos);
-    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
-    const loc = (n: string) => gl.getUniformLocation(prog, n);
-
-    // Static uniforms, once.
-    for (const k of ["wallTop", "wallBottom", "bounce", "light", "hot"] as const) gl.uniform3f(loc("u_" + k), ...rgb(LOOK[k]));
-    for (const k of ["leafAngle", "leafSize", "density", "blur", "shadow", "sway", "flutter", "grain"] as const)
-      gl.uniform1f(loc("u_" + k), LOOK[k]);
-    gl.uniform3f(loc("u_sunShape"), LOOK.sunWidth, LOOK.sunHeight, LOOK.sunAngle);
-    const U = {
-      res: loc("u_res"),
-      time: loc("u_time"),
-      seed: loc("u_seed"),
-      wind: loc("u_wind"),
-      gust: loc("u_gust"),
-      pointer: loc("u_pointer"),
-      sun: loc("u_sun"),
-      gain: loc("u_gain"),
-    };
-
-    let W = 1;
-    let H = 1;
-    const resize = () => {
-      W = Math.max(canvas.clientWidth, 1);
-      H = Math.max(canvas.clientHeight, 1);
-      const w = Math.max(1, Math.round(W * RES));
-      const h = Math.max(1, Math.round(H * RES));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-    };
-    resize();
-
-    let time = 7.3;
-    let windX = 0;
-    let windY = 0;
-    let windVX = 0;
-    let windVY = 0;
-    let burst = 0;
-    let near = 0;
-    let px = 0.5;
-    let py = 0.5;
-    let inside = false;
-    let sunX = LOOK.sunX;
-    let sunY = LOOK.sunY;
-    let seed = 0;
-    let grainClock = 0;
-
-    // The lines it takes over from the page — the grid and the hairlines —
-    // re-measured when the layout changes or an entrance finishes.
-    const layer = linesRef.current;
-    let taken: HTMLElement[] = [];
-    const measure = () => {
-      if (!layer) return;
-      taken.forEach((el) => (el.style.visibility = ""));
-      taken = Array.from(document.querySelectorAll<HTMLElement>(".bg-line")).filter((el) => {
-        // Not the header's (the menu panel's hairline, hidden until it opens)
-        // nor a case open over the page's. The footer's are on the wall too
-        // (it's see-through), under its blue.
-        if (el.closest("header, .case-modal") || !el.getClientRects().length) return false;
-        const r = el.getBoundingClientRect();
-        return Math.min(r.width, r.height) <= 3; // a line, not a filled box
-      });
-      const copies = taken.map((el) => {
-        const r = el.getBoundingClientRect();
-        const copy = document.createElement("div");
-        copy.style.cssText = `position:absolute;left:${r.left + window.scrollX}px;top:${r.top + window.scrollY}px;width:${r.width}px;height:${r.height}px;background:${LINE_TINT}`;
-        return copy;
-      });
-      layer.replaceChildren(...copies);
-      taken.forEach((el) => (el.style.visibility = "hidden"));
-    };
-    measure();
-    // A hairline drawing itself in (an entrance) is measured once it's done.
-    const onEntrance = () => measure();
-    document.addEventListener("animationend", onEntrance);
-    const draw = () => {
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.uniform2f(U.res, canvas.width, canvas.height);
-      gl.uniform1f(U.time, time);
-      gl.uniform1f(U.seed, (seed % 97) + 0.5);
-      gl.uniform2f(U.wind, windX, windY);
-      const gust = Math.min(1, gustAt(time, LOOK.gustiness) + burst * 0.8);
-      gl.uniform1f(U.gust, gust);
-      gl.uniform3f(U.pointer, ...toWall(px, py, W, H), near);
-      gl.uniform2f(U.sun, ...toWall(sunX, sunY, W, H));
-      const flick = noise1(time * 1.9, 9.1) * 0.6 + noise1(time * 5.3, 3.3) * 0.4;
-      gl.uniform1f(U.gain, 1 - LOOK.flicker * 0.28 * flick * (0.5 + gust * 0.5));
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    };
-
-    const reduce = prefersReducedMotion();
-    let raf = 0;
-    let last = 0;
-    let visible = true;
-    const frame = (now: number) => {
-      raf = 0;
-      const dt = last ? Math.min((now - last) / 1000, 0.1) : 1 / 60;
-      last = now;
-      time += dt;
-      [windX, windVX] = spring(windX, windVX, 0, dt, 7, 2.6);
-      [windY, windVY] = spring(windY, windVY, 0, dt, 7, 2.6);
-      windX = Math.min(Math.max(windX, -0.6), 0.6);
-      windY = Math.min(Math.max(windY, -0.6), 0.6);
-      burst = approach(burst, 0, dt, 0.9);
-      near = approach(near, 0, dt, 0.6);
-      const lean = inside ? LOOK.follow : 0;
-      sunX = approach(sunX, LOOK.sunX + (px - 0.5) * lean, dt, 2.2);
-      sunY = approach(sunY, LOOK.sunY + (py - 0.5) * lean, dt, 2.2);
-      grainClock += dt;
-      if (grainClock >= 1 / 24) {
-        grainClock %= 1 / 24;
-        seed++;
-      }
-      // Nothing to draw while a case is open over the page (CaseModal): it's
-      // dimmed and blurred behind it, and a still frame does.
-      if (!("caseModal" in document.documentElement.dataset)) draw();
-      if (visible) raf = requestAnimationFrame(frame);
-    };
-    const wake = () => {
-      if (reduce || raf || !visible) return;
-      last = 0;
-      raf = requestAnimationFrame(frame);
-    };
-
-    // The pointer, over the box (the hero's content sits on top of the
-    // canvas, so it's tracked on the window).
-    const toUv = (e: PointerEvent) => {
-      const r = canvas.getBoundingClientRect();
-      return [(e.clientX - r.left) / Math.max(r.width, 1), 1 - (e.clientY - r.top) / Math.max(r.height, 1)] as const;
-    };
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
-      const [x, y] = toUv(e);
-      const over = x >= 0 && x <= 1 && y >= 0 && y <= 1;
-      if (over && inside) {
-        const [dx, dy] = toWall(x - px + 0.5, y - py + 0.5, W, H);
-        windVX += dx * 2.4 * LOOK.push;
-        windVY += dy * 2.4 * LOOK.push;
-        near = Math.min(0.35, near + Math.hypot(dx, dy) * 1.6);
-      }
-      px = x;
-      py = y;
-      inside = over;
-    };
-    window.addEventListener("pointermove", onMove, { passive: true });
-
-    const pageRo = new ResizeObserver(measure);
-    pageRo.observe(document.body);
-    const ro = new ResizeObserver(() => {
+    // The rest once there's something to draw with (see the end).
+    const start = (r: Renderer): (() => void) => {
+      // Static uniforms, once.
+      for (const k of ["wallTop", "wallBottom", "bounce", "light", "hot"] as const) r.u("u_" + k, ...rgb(LOOK[k]));
+      for (const k of ["leafAngle", "leafSize", "density", "blur", "shadow", "sway", "flutter", "grain"] as const)
+        r.u("u_" + k, LOOK[k]);
+      r.u("u_sunShape", LOOK.sunWidth, LOOK.sunHeight, LOOK.sunAngle);
+  
+      let W = 1;
+      let H = 1;
+      let cw = 1; // the canvas's own pixels
+      let ch = 1;
+      const resize = () => {
+        W = Math.max(canvas.clientWidth, 1);
+        H = Math.max(canvas.clientHeight, 1);
+        cw = Math.max(1, Math.round(W * RES));
+        ch = Math.max(1, Math.round(H * RES));
+      };
       resize();
-      if (reduce || !raf) draw();
-    });
-    ro.observe(canvas);
-    const io = new IntersectionObserver(([e]) => {
-      visible = e.isIntersecting;
+  
+      let time = 7.3;
+      let windX = 0;
+      let windY = 0;
+      let windVX = 0;
+      let windVY = 0;
+      let burst = 0;
+      let near = 0;
+      let px = 0.5;
+      let py = 0.5;
+      let inside = false;
+      let sunX = LOOK.sunX;
+      let sunY = LOOK.sunY;
+      let seed = 0;
+      let grainClock = 0;
+  
+      // The lines it takes over from the page — the grid and the hairlines —
+      // re-measured when the layout changes or an entrance finishes.
+      const layer = linesRef.current;
+      let taken: HTMLElement[] = [];
+      const measure = () => {
+        if (!layer) return;
+        taken.forEach((el) => (el.style.visibility = ""));
+        taken = Array.from(document.querySelectorAll<HTMLElement>(".bg-line")).filter((el) => {
+          // Not the header's (the menu panel's hairline, hidden until it opens)
+          // nor a case open over the page's. The footer's are on the wall too
+          // (it's see-through), under its blue.
+          if (el.closest("header, .case-modal") || !el.getClientRects().length) return false;
+          const r = el.getBoundingClientRect();
+          return Math.min(r.width, r.height) <= 3; // a line, not a filled box
+        });
+        const copies = taken.map((el) => {
+          const r = el.getBoundingClientRect();
+          const copy = document.createElement("div");
+          copy.style.cssText = `position:absolute;left:${r.left + window.scrollX}px;top:${r.top + window.scrollY}px;width:${r.width}px;height:${r.height}px;background:${LINE_TINT}`;
+          return copy;
+        });
+        layer.replaceChildren(...copies);
+        taken.forEach((el) => (el.style.visibility = "hidden"));
+      };
+      measure();
+      // A hairline drawing itself in (an entrance) is measured once it's done.
+      const onEntrance = () => measure();
+      document.addEventListener("animationend", onEntrance);
+      const draw = () => {
+        r.u("u_res", cw, ch);
+        r.u("u_time", time);
+        r.u("u_seed", (seed % 97) + 0.5);
+        r.u("u_wind", windX, windY);
+        const gust = Math.min(1, gustAt(time, LOOK.gustiness) + burst * 0.8);
+        r.u("u_gust", gust);
+        r.u("u_pointer", ...toWall(px, py, W, H), near);
+        r.u("u_sun", ...toWall(sunX, sunY, W, H));
+        const flick = noise1(time * 1.9, 9.1) * 0.6 + noise1(time * 5.3, 3.3) * 0.4;
+        r.u("u_gain", 1 - LOOK.flicker * 0.28 * flick * (0.5 + gust * 0.5));
+        r.draw(cw, ch);
+      };
+  
+      // A still frame under reduced motion, and without a graphics chip (where
+      // each frame of the shader takes seconds: softwareGpu).
+      const reduce = prefersReducedMotion() || soft;
+      let raf = 0;
+      let last = 0;
+      let visible = true;
+      const frame = (now: number) => {
+        raf = 0;
+        const dt = last ? Math.min((now - last) / 1000, 0.1) : 1 / 60;
+        last = now;
+        time += dt;
+        [windX, windVX] = spring(windX, windVX, 0, dt, 7, 2.6);
+        [windY, windVY] = spring(windY, windVY, 0, dt, 7, 2.6);
+        windX = Math.min(Math.max(windX, -0.6), 0.6);
+        windY = Math.min(Math.max(windY, -0.6), 0.6);
+        burst = approach(burst, 0, dt, 0.9);
+        near = approach(near, 0, dt, 0.6);
+        const lean = inside ? LOOK.follow : 0;
+        sunX = approach(sunX, LOOK.sunX + (px - 0.5) * lean, dt, 2.2);
+        sunY = approach(sunY, LOOK.sunY + (py - 0.5) * lean, dt, 2.2);
+        grainClock += dt;
+        if (grainClock >= 1 / 24) {
+          grainClock %= 1 / 24;
+          seed++;
+        }
+        // Nothing to draw while a case is open over the page (CaseModal): it's
+        // dimmed and blurred behind it, and a still frame does. Nor while the
+        // loading screen covers it all (the first frame is already there).
+        if (!("caseModal" in document.documentElement.dataset) && !loaderCovers()) draw();
+        if (visible) raf = requestAnimationFrame(frame);
+      };
+      const wake = () => {
+        if (reduce || raf || !visible) return;
+        last = 0;
+        raf = requestAnimationFrame(frame);
+      };
+  
+      // The pointer, over the box (the hero's content sits on top of the
+      // canvas, so it's tracked on the window).
+      const toUv = (e: PointerEvent) => {
+        const r = canvas.getBoundingClientRect();
+        return [(e.clientX - r.left) / Math.max(r.width, 1), 1 - (e.clientY - r.top) / Math.max(r.height, 1)] as const;
+      };
+      const onMove = (e: PointerEvent) => {
+        if (e.pointerType !== "mouse") return;
+        const [x, y] = toUv(e);
+        const over = x >= 0 && x <= 1 && y >= 0 && y <= 1;
+        if (over && inside) {
+          const [dx, dy] = toWall(x - px + 0.5, y - py + 0.5, W, H);
+          windVX += dx * 2.4 * LOOK.push;
+          windVY += dy * 2.4 * LOOK.push;
+          near = Math.min(0.35, near + Math.hypot(dx, dy) * 1.6);
+        }
+        px = x;
+        py = y;
+        inside = over;
+      };
+      window.addEventListener("pointermove", onMove, { passive: true });
+  
+      const pageRo = new ResizeObserver(measure);
+      pageRo.observe(document.body);
+      const ro = new ResizeObserver(() => {
+        resize();
+        if (reduce || !raf) draw();
+      });
+      ro.observe(canvas);
+      const io = new IntersectionObserver(([e]) => {
+        visible = e.isIntersecting;
+        wake();
+      });
+      io.observe(canvas);
+      draw();
       wake();
-    });
-    io.observe(canvas);
-    draw();
-    wake();
+  
+      return () => {
+        cancelAnimationFrame(raf);
+        window.removeEventListener("pointermove", onMove);
+        ro.disconnect();
+        pageRo.disconnect();
+        document.removeEventListener("animationend", onEntrance);
+        taken.forEach((el) => (el.style.visibility = ""));
+        layer?.replaceChildren();
+        io.disconnect();
+        r.dispose();
+      };
+    };
 
+    // Without a graphics chip, a still frame drawn in a worker, once the
+    // visitor does something (onFirstInput); otherwise
+    // here, once the shader is built — off the main thread where the browser
+    // can (whenLinked): asking straight away for the result would block the
+    // page until it's done.
+    let soft = false;
+    const withGpu = () => {
+      const gl = canvas.getContext("webgl", { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "low-power" });
+      if (!gl) return undefined;
+      const compile = (type: number, src: string) => {
+        const sh = gl.createShader(type)!;
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        return sh;
+      };
+      const prog = gl.createProgram()!;
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(prog);
+      return whenLinked(gl, prog, () => {
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          console.error(gl.getProgramInfoLog(prog));
+          return;
+        }
+        return start(mainRenderer(gl, prog, canvas));
+      });
+    };
+    let stop: (() => void) | undefined;
+    const forget = whenGpuKnown((s) => {
+      soft = s;
+      stop = s
+        ? onFirstInput(() => {
+            const r = workerRenderer(canvas);
+            return r ? start(r) : undefined;
+          })
+        : withGpu();
+    });
     return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("pointermove", onMove);
-      ro.disconnect();
-      pageRo.disconnect();
-      document.removeEventListener("animationend", onEntrance);
-      taken.forEach((el) => (el.style.visibility = ""));
-      layer?.replaceChildren();
-      io.disconnect();
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      forget();
+      stop?.();
     };
   }, []);
 

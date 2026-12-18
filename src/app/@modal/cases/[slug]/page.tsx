@@ -11,9 +11,9 @@ export function generateStaticParams() {
 export const dynamicParams = false;
 
 /**
- * A case opened from inside the site: intercepted and shown over the page it
- * was opened from (CaseModal), instead of replacing it. Its URL is the case's
- * own, so a refresh or a shared link opens the full page (app/cases/[slug]).
+ * A case, shown over the home (CaseModal) instead of replacing it: opened
+ * from a card or straight from its URL (the home is the layout under it,
+ * app/(home)).
  */
 export default async function CaseModalPage(props: PageProps<"/cases/[slug]">) {
   const { slug } = await props.params;

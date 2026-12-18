@@ -18,12 +18,24 @@ const DIM = "rgb(0 0 0 / 0.7)";
 const CLEAR = "rgb(0 0 0 / 0)";
 const BLUR = "blur(16px)"; // the page behind, out of focus
 
+// Whether the case open now was the page the visit landed on (its link
+// followed from outside): then there's no step back to the home in the
+// history, and closing goes to it instead. Held while one case replaces
+// another inside the modal; cleared once it closes.
+let landedOnCase: boolean | null = null;
+const leave = (router: ReturnType<typeof useRouter>) => {
+  if (landedOnCase) {
+    landedOnCase = false;
+    router.push("/", { scroll: false });
+  } else router.back();
+};
+
 /**
  * A case opened from the home, after Behance's project view: a panel over the
  * page, which stays where it was behind a dark backdrop. The overlay scrolls
  * on its own (the page under it doesn't move); the panel closes with its ✕, a
- * click on the backdrop, Esc or the browser's back button — the URL is the
- * case's, so a refresh or a shared link opens the case as a full page instead.
+ * click on the backdrop, Esc or the browser's back button. The URL is the
+ * case's: a refresh or a shared link opens it the same way, over the home.
  */
 export default function CaseModal({
   children,
@@ -47,7 +59,7 @@ export default function CaseModal({
     const panel = panelRef.current;
     const backdrop = veilRef.current;
     const button = buttonRef.current;
-    if (!panel || !backdrop || !button) return router.back();
+    if (!panel || !backdrop || !button) return leave(router);
     // From wherever it is now — closing mid-opening turns the panel around
     // without a jump.
     const sheets = [panel, afterRef.current].filter((el): el is HTMLDivElement => !!el);
@@ -73,10 +85,15 @@ export default function CaseModal({
         : el.animate([{ transform: from.sheet === "none" ? "none" : from.sheet }, { transform: BELOW }], opts),
     );
     const out = moves[0];
-    out.finished.then(() => router.back());
+    out.finished.then(() => leave(router));
   }, [router]);
 
   useEffect(() => {
+    if (landedOnCase === null) {
+      // The first case of the visit: did the visit start on it?
+      const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      landedOnCase = !!nav && new URL(nav.name).pathname.startsWith("/cases/");
+    }
     const html = document.documentElement;
     html.dataset.caseModal = "";
     panelRef.current?.focus({ preventScroll: true });
